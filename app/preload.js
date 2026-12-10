@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   setDone: call('setDone'),
   applyFields: call('applyFields'),
   saveSettings: call('saveSettings'),
+  savePreset: call('savePreset'),
+  deletePreset: call('deletePreset'),
   run: call('run'),
   mrz: call('mrz'),
   openExtFolder: call('openExtFolder'),

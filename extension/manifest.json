@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Airkingdom Autofill",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Fills the India e-Arrival Card and Air Suvidha forms from the Airkingdom desktop app. Never submits a form.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuF+GHJHYPdJhcDBs04wbAzZFkfAi6wHqbuHvGcLIZ2cbfKyL2iuMBERldyDV/0uO51RwIunP6AQ4+c5VXrqr+fKAqMJtqnJ2fmSiEnYwewI+c+frzqhlMm5znLqcjCBszTECq+GSkFlsuCy+mNAVtWOQHoL70wIrbEofCMncTu+MCLhmu8JZmr4urpcMMpkjBmeF8F9TQwXL3tMQc+T+nG3izaFI4HJi0nH4o6jhMUvHA4paIz0XODKnk5fZFuBLJAKT0k1YXjaAeMplzhUQOr597+zq8DDt8vYYSVnHxJCJaAg/oVNLFWB5q39wJL056oXAbVhKT2CYc31hzRSOkQIDAQAB",
   "icons": {

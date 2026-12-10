@@ -20,8 +20,15 @@ const store = {
 const getJobs = () => store.get('jobs', {});       // tabId -> { job, state }
 const setJobs = (j) => store.set('jobs', j);
 
+// Messages for the app are kept while the connection is down (for example just after
+// Chrome restarts this worker) and sent as soon as it is back, so no result is lost.
+const pending = [];
 function toApp(msg) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(msg)); return; }
+  if (msg.type === 'ping') return;
+  pending.push(msg);
+  if (pending.length > 200) pending.shift();
+  connect();
 }
 
 function setBadge() {
@@ -38,6 +45,7 @@ function connect() {
     connected = true;
     setBadge();
     sock.send(JSON.stringify({ type: 'hello', version: VERSION }));
+    while (pending.length) sock.send(JSON.stringify(pending.shift()));
   };
   sock.onmessage = (ev) => {
     let msg;
@@ -115,6 +123,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         fillTab(sender.tab.id, entry.job);
       }
       respond({ ok: true });
+    } else if (msg.type === 'wait') {
+      setTimeout(() => respond({ waited: true }), Math.max(0, Math.min(Number(msg.ms) || 0, 30000)));
     } else if (msg.type === 'report') {
       toApp({ type: 'jobUpdate', jobId: msg.jobId, status: 'filled', summary: msg.summary });
       respond({ ok: true });

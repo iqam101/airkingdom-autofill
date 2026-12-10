@@ -209,7 +209,11 @@ $('tripBtn').addEventListener('click', () => openTrip());
 function openTrip(intro) {
   const ids = [...selected];
   const groups = [...new Set(meta.fields.map((f) => f.group))].filter((g) => g !== 'Passport');
-  let html = `<p>${intro ? `${esc(intro)} ` : ''}Fill in what is the same for the ${plural(ids.length, 'selected passenger')} and press Apply. Fields you leave empty here are not changed. Anything that differs for one person can be edited on that row afterwards.</p>`;
+  let html = `<p>${intro ? `${esc(intro)} ` : ''}Fill in what is the same for the ${plural(ids.length, 'selected passenger')} and press Apply. Fields you leave empty here are not changed. Anything that differs for one person can be edited on that row afterwards.</p>
+    <div class="box"><b>Presets</b>
+    <span class="hint muted">A preset is a saved set of the answers below. Choose one to fill them in, or fill them in and save them under a name to use again.</span>
+    <div class="row"><select id="presetPick"></select><button id="presetDel" class="danger">Delete preset</button></div>
+    <div class="row"><input type="text" id="presetName" maxlength="60" placeholder="Name for a new preset" spellcheck="false"><button id="presetSave">Save as preset</button></div></div>`;
   for (const g of groups) {
     html += `<div class="group"><h3>${esc(g)}</h3>`;
     if (g === 'Stay in India' && S.addresses.length) {
@@ -230,11 +234,39 @@ function openTrip(intro) {
   const setAddr = (a) => { for (const k of meta.addressKeys) $(`t_${k}`).value = a[k] || ''; };
   if (def) { setAddr(def); $('tripAddr').value = def.id; }
   if ($('tripAddr')) $('tripAddr').onchange = () => { const a = S.addresses.find((x) => x.id === $('tripAddr').value); if (a) setAddr(a); };
+  const tripValues = () => { const v = {}; for (const f of meta.fields) if (f.group !== 'Passport') v[f.key] = $(`t_${f.key}`).value; return v; };
+  const listPresets = (keep) => {
+    $('presetPick').innerHTML = `<option value="">${S.presets.length ? 'Choose a preset' : 'No presets saved yet'}</option>${S.presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}`;
+    $('presetPick').value = S.presets.some((p) => p.id === keep) ? keep : '';
+    $('presetDel').disabled = !$('presetPick').value;
+  };
+  listPresets('');
+  $('presetPick').onchange = () => {
+    const pr = S.presets.find((x) => x.id === $('presetPick').value);
+    $('presetDel').disabled = !pr;
+    if (!pr) return;
+    for (const f of meta.fields) if (f.group !== 'Passport') $(`t_${f.key}`).value = pr.values[f.key] || '';
+    if ($('tripAddr')) $('tripAddr').value = '';
+    $('presetName').value = pr.name;
+  };
+  $('presetSave').onclick = async () => {
+    const r = await window.api.savePreset($('presetName').value, tripValues());
+    if (r.error) { toast(r.error, true); return; }
+    const saved = S.presets.find((x) => x.name === r.name);
+    listPresets(saved ? saved.id : '');
+    toast(r.replaced ? `Preset "${r.name}" updated.` : `Preset "${r.name}" saved.`);
+  };
+  $('presetDel').onclick = async () => {
+    const pr = S.presets.find((x) => x.id === $('presetPick').value);
+    if (!pr) return;
+    await window.api.deletePreset(pr.id);
+    listPresets('');
+    $('presetName').value = '';
+    toast(`Preset "${pr.name}" deleted.`);
+  };
   $('tripCancel').onclick = () => $('dialog').close();
   $('tripApply').onclick = async () => {
-    const values = {};
-    for (const f of meta.fields) if (f.group !== 'Passport') values[f.key] = $(`t_${f.key}`).value;
-    const n = await window.api.applyFields(ids, values);
+    const n = await window.api.applyFields(ids, tripValues());
     $('dialog').close();
     toast(n ? `Applied to ${plural(n, 'passenger')}. Check the Data check column.` : 'Nothing was filled in, so nothing changed.');
   };
@@ -249,7 +281,7 @@ $('runBtn').addEventListener('click', async () => {
   if (r.error) { toast(r.error, true); return; }
   if (r.blocked.length) {
     openDialog(`Opened ${plural(r.opened, 'tab')}`, `<p>Skipped because of errors in the data:</p><ol>${r.blocked.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>`);
-  } else toast(`Opening ${plural(r.opened, 'tab')} in Chrome. Each one is filled and checked in turn. Nothing is submitted.`);
+  } else toast(`Opening ${plural(r.opened, 'tab')} in Chrome. Each one is filled and checked in turn. Details that are missing are left for you on the form. Nothing is submitted.`);
 });
 
 // ---------- drag and drop ----------
@@ -295,7 +327,7 @@ function openDrawer(p) {
       const issue = (p.issues || []).find((i) => i.field === f.key && i.level === 'error') || (p.issues || []).find((i) => i.field === f.key);
       const wide = ['fullName', 'addrLine1', 'addrLine2', 'homeAddress', 'email'].includes(f.key);
       html += `<div class="field ${wide ? 'wide' : ''} ${issue && p.id ? issue.level : ''}" data-field="${f.key}">
-        <label for="f_${f.key}">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ''}</label>
+        <label for="f_${f.key}">${esc(f.label)}${f.required && S.defaults.strict ? ' <span class="req">*</span>' : ''}</label>
         ${inputFor(f, p[f.key])}
         ${issue && p.id ? `<span class="msg">${esc(issue.message)}</span>` : bad ? `<span class="msg">Sheet value: ${esc(bad)}</span>` : f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}
       </div>`;
@@ -369,13 +401,14 @@ function readSettings() {
   const defaults = {};
   for (const k of meta.contactKeys) defaults[k] = $(`d_${k}`).value;
   defaults.nameOrder = $('d_nameOrder').value;
+  defaults.strict = $('d_strict').checked;
   return { addresses, defaults };
 }
 
 function openSettings() {
   const d = S.defaults;
   const label = (k) => meta.fields.find((f) => f.key === k).label;
-  openDialog('Saved addresses and defaults',
+  openDialog('Settings',
     `<p>When a row in the sheet has no stay address, the default address below is used. When it has no email or phone, the default contact details are used. This is how one address or one agency email can serve many customers.</p>
      <div class="group"><h3>Stay addresses in India</h3><div id="addrList">${S.addresses.map((a, i) => addressBlock(a, i, a.id === d.addressId)).join('')}</div>
      <button id="addAddr">Add an address</button></div>
@@ -384,7 +417,10 @@ function openSettings() {
      </div></div>
      <div class="group"><h3>Name order</h3><div class="field"><label for="d_nameOrder">When the sheet has Surname and Other Name columns, write the full name as</label>
        <select id="d_nameOrder"><option value="surnameFirst">Surname, then other names</option><option value="givenFirst" ${d.nameOrder === 'givenFirst' ? 'selected' : ''}>Other names, then surname</option></select>
-       <span class="hint">Applies to sheets imported from now on.</span></div></div>`,
+       <span class="hint">Applies to sheets imported from now on.</span></div></div>
+     <div class="group"><h3>Checks before filling</h3>
+       <label class="check"><input type="checkbox" id="d_strict" ${d.strict ? 'checked' : ''}> Do not open a form while the passenger has missing or invalid details</label>
+       <p class="muted">When this is off, problems are listed in the Data check column for review, the form is still opened, and anything missing is left for you to type on the page.</p></div>`,
     '<span class="spacer"></span><button id="setCancel">Cancel</button><button class="primary" id="setSave">Save</button>');
   $('addAddr').onclick = () => {
     const cur = readSettings();
@@ -400,7 +436,7 @@ function openSettings() {
     cur.defaults.addressId = def ? def.id : '';
     await window.api.saveSettings(cur);
     $('dialog').close();
-    toast('Saved. Defaults apply to sheets imported from now on.');
+    toast('Saved.');
   };
 }
 

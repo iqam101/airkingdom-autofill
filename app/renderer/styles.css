@@ -113,3 +113,4 @@ dialog::backdrop { background: rgba(16,28,48,.4); }
 .toast { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 30; max-width: 70%; padding: 9px 16px; border-radius: 8px; background: #1b2433; color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .toast.bad { background: var(--bad); }
 .box .hint { display: block; margin: 2px 0 0; }
+.box .row select, .box .row input[type=text] { flex: 1; min-width: 0; }

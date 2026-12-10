@@ -2,7 +2,15 @@
 (() => {
   if (globalThis.AK) return;
 
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Chrome slows page timers to one per second when the tab is hidden or its window is
+  // covered by another window (for example the desktop app). The extension's background
+  // worker is not slowed, so each wait is timed there as well and whichever ends first wins.
+  const sleep = (ms) => new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    setTimeout(finish, ms);
+    try { chrome.runtime.sendMessage({ type: 'wait', ms }).then((r) => { if (r && r.waited) finish(); }, () => {}); } catch { /* extension reloaded */ }
+  });
 
   const norm = (s) =>
     String(s ?? '')

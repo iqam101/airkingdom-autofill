@@ -64,3 +64,9 @@ In development the extension folder is refreshed from `extension/` on every star
 ## When a form changes
 
 The government sites change their pages from time to time. The field mapping for each site is in one file: `extension/content/earrival.js` and `extension/content/airsuvidha.js`. A field the extension cannot find is reported as "Not found" instead of being skipped silently.
+
+## Checks and presets
+
+Problems in a passenger's data are listed in the Data check column but do not stop a form from being opened. Anything missing is left for the operator to type on the page. To block filling until the data is complete, turn on "Do not open a form while the passenger has missing or invalid details" in Settings.
+
+A preset is a saved set of trip, stay, contact and declaration answers. In Set trip details, choose a preset to fill the answers in, or fill them in and press Save as preset. The app ships with a Test preset whose dates are always two days ahead.

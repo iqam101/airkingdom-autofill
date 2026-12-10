@@ -17,7 +17,21 @@ const MAX_TABS = 20;
 const SITE_NAMES = { earrival: 'e-Arrival Card', airsuvidha: 'Air Suvidha' };
 
 let win = null;
-let data = { passengers: [], addresses: [], defaults: {} };
+// A preset is a named set of trip, stay and contact answers that can be applied to many passengers.
+// Dates written as +N mean N days from today, so the test preset never goes out of date.
+const testPreset = () => ({
+  id: 'test',
+  name: 'Test preset',
+  values: {
+    purpose: 'TOURIST', arrivalDate: '+2', arrivalTime: '04:30', departureDate: '+2',
+    boardingCountry: 'Sri Lanka', boardingAirport: 'Bandaranaike International', arrivalAirport: 'MAA', airline: 'IndiGo', flightNo: '6E1172',
+    addrLine1: 'Test Hotel', addrLine2: '2nd Street, Kolathur', addrState: 'Tamil Nadu', addrDistrict: 'Chennai', addrPin: '600110', stayType: 'Hotel',
+    email: 'test@example.com', mobileCode: '94', mobile: '0770000000', emergencyCode: '91', emergency: '7700000000',
+    homeAddress: '12 Test Road, Colombo, Sri Lanka',
+    countriesVisited: 'None', ebolaCountries: 'None', exposure: 'No', symptoms: 'None',
+  },
+});
+let data = { passengers: [], addresses: [], defaults: {}, presets: [testPreset()] };
 const bridge = new Bridge();
 let update = { status: app.isPackaged ? 'idle' : 'dev', version: '', percent: 0, message: '' };
 let extNote = '';
@@ -31,7 +45,7 @@ function load() {
     const buf = fs.readFileSync(dataFile());
     const text = buf.subarray(0, 4).toString() === 'ENC1' ? safeStorage.decryptString(buf.subarray(4)) : buf.toString('utf8');
     const parsed = JSON.parse(text);
-    data = { passengers: parsed.passengers || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {} };
+    data = { passengers: parsed.passengers || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {}, presets: parsed.presets || [testPreset()] };
   } catch { /* first run or unreadable file: start empty */ }
 }
 
@@ -89,10 +103,27 @@ function forExtension(p) {
   return out;
 }
 
+// Unless strict checking is switched on in the settings, problems in the data are shown
+// for review but never stop a form from being opened and filled.
+function issuesFor(p) {
+  const issues = validate(p, data.passengers);
+  return data.defaults.strict ? issues : issues.map((i) => ({ ...i, level: 'warning' }));
+}
+
+function presetsView() {
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  return data.presets.map((pr) => {
+    const values = {};
+    for (const [k, v] of Object.entries(pr.values)) values[k] = /^\+\d+$/.test(v) ? day(+v) : v;
+    return { id: pr.id, name: pr.name, values };
+  });
+}
+
 function view() {
   return {
-    passengers: data.passengers.map((p) => ({ ...p, issues: validate(p, data.passengers) })),
+    passengers: data.passengers.map((p) => ({ ...p, issues: issuesFor(p) })),
     addresses: data.addresses,
+    presets: presetsView(),
     defaults: data.defaults,
     ext: { connected: bridge.connected, version: bridge.extVersion, expected: manifestVersion(bundledExtDir()), note: extNote, error: bridge.error, dir: extDir() },
     update,
@@ -271,9 +302,25 @@ ipcMain.handle('saveSettings', (_e, s) => {
   data.defaults = { addressId: data.addresses.some((a) => a.id === s.defaults.addressId) ? s.defaults.addressId : '' };
   for (const k of fields.CONTACT_DEFAULT_KEYS) data.defaults[k] = c[k];
   data.defaults.nameOrder = s.defaults.nameOrder === 'givenFirst' ? 'givenFirst' : 'surnameFirst';
+  data.defaults.strict = !!s.defaults.strict;
   changed();
   return true;
 });
+
+ipcMain.handle('savePreset', (_e, name, values) => {
+  const c = clean(values);
+  const kept = {};
+  for (const f of fields.FIELDS) if (f.group !== 'Passport' && c[f.key]) kept[f.key] = c[f.key];
+  const title = String(name || '').trim().slice(0, 60);
+  if (!title) return { error: 'Give the preset a name.' };
+  if (!Object.keys(kept).length) return { error: 'Fill in at least one detail before saving a preset.' };
+  const old = data.presets.find((p) => p.name.toLowerCase() === title.toLowerCase());
+  if (old) old.values = kept; else data.presets.push({ id: newId(), name: title, values: kept });
+  save();
+  push();
+  return { replaced: !!old, name: title };
+});
+ipcMain.handle('deletePreset', (_e, id) => { data.presets = data.presets.filter((p) => p.id !== id); save(); push(); return true; });
 
 ipcMain.handle('run', (_e, { ids, sites }) => {
   if (!bridge.connected) return { error: 'The Chrome extension is not connected. Open Chrome, or see Extension setup.' };
@@ -282,7 +329,7 @@ ipcMain.handle('run', (_e, { ids, sites }) => {
   for (const id of ids) {
     const p = data.passengers.find((x) => x.id === id);
     if (!p) continue;
-    const issues = validate(p, data.passengers).filter((i) => i.level === 'error');
+    const issues = issuesFor(p).filter((i) => i.level === 'error');
     for (const site of sites) {
       if (!SITE_NAMES[site]) continue;
       if (issues.some((i) => i.site === 'both' || i.site === site)) { blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`); continue; }
