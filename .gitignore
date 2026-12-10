@@ -11,3 +11,4 @@ app/dist/
 *.xlsx
 *.csv
 info.txt
+app/main.bundle.js
