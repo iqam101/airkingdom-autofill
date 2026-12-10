@@ -95,9 +95,9 @@ function renderBar() {
 }
 
 function renderTop() {
-  const e = S.ext;
-  $('extPill').classList.toggle('on', e.connected);
-  $('extText').textContent = e.connected ? `Extension connected (v${e.version})` : 'Extension not connected';
+  const open = S.forms.open;
+  $('formsBtn').hidden = !open;
+  $('formsBtn').textContent = `Show forms (${open} open)`;
   $('version').textContent = `v${S.appVersion}`;
 
   const u = S.update;
@@ -115,10 +115,11 @@ function renderTop() {
   const n = $('notice');
   let html = '';
   let info = false;
-  if (e.error) html = esc(e.error);
-  else if (u.status === 'ready') { html = `Version ${esc(u.version)} has been downloaded. <button data-act="install">Restart and install</button>`; info = true; }
-  else if (!e.connected) html = 'The Chrome extension is not connected. Open Chrome, or install the extension first. <button data-act="setup">Extension setup</button>';
-  else if (e.note) { html = esc(e.note); info = /^Updating/.test(e.note); }
+  if (u.status === 'ready') { html = `Version ${esc(u.version)} has been downloaded. <button data-act="install">Restart and install</button>`; info = true; }
+  else if (S.notices.extensionGone) {
+    html = 'Forms now open inside this app, so the Chrome extension is no longer needed. You can remove Airkingdom Autofill from Chrome (chrome://extensions). <button data-act="dismissExt">OK</button>';
+    info = true;
+  }
   n.hidden = !html;
   n.className = info ? 'notice info' : 'notice';
   n.innerHTML = html;
@@ -186,13 +187,13 @@ $('importBtn').addEventListener('click', () => importFile());
 $('templateBtn').addEventListener('click', async () => { const r = await window.api.template(); if (r && r.error) toast(r.error, true); });
 $('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [] }));
 $('settingsBtn').addEventListener('click', openSettings);
-$('extPill').addEventListener('click', openSetup);
+$('formsBtn').addEventListener('click', () => window.api.showForms());
 $('updateBtn').addEventListener('click', () => {
   if (S.update.status === 'ready') window.api.installUpdate();
   else { askedUpdate = true; lastUpdateStatus = ''; window.api.checkUpdate(); }
 });
 $('notice').addEventListener('click', (ev) => {
-  if (ev.target.dataset.act === 'setup') openSetup();
+  if (ev.target.dataset.act === 'dismissExt') window.api.dismissNotice('extensionGone');
   if (ev.target.dataset.act === 'install') window.api.installUpdate();
 });
 
@@ -281,7 +282,7 @@ $('runBtn').addEventListener('click', async () => {
   if (r.error) { toast(r.error, true); return; }
   if (r.blocked.length) {
     openDialog(`Opened ${plural(r.opened, 'tab')}`, `<p>Skipped because of errors in the data:</p><ol>${r.blocked.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>`);
-  } else toast(`Opening ${plural(r.opened, 'tab')} in Chrome. Each one is filled and checked in turn. Details that are missing are left for you on the form. Nothing is submitted.`);
+  } else toast(`Opening ${plural(r.opened, 'form')} in the forms window. Each one is filled and checked in turn. Details that are missing are left for you on the form. Nothing is submitted.`);
 });
 
 // ---------- drag and drop ----------
@@ -438,23 +439,6 @@ function openSettings() {
     $('dialog').close();
     toast('Saved.');
   };
-}
-
-// ---------- extension setup ----------
-function openSetup() {
-  const e = S.ext;
-  openDialog('Extension setup',
-    `<p><b>Status:</b> ${e.connected ? `connected, version ${esc(e.version)}` : 'not connected'}</p>
-     <p>The extension is installed once. After that it updates by itself whenever this app updates.</p>
-     <ol>
-       <li>In Chrome, open <b>chrome://extensions</b></li>
-       <li>Turn on <b>Developer mode</b> (top right)</li>
-       <li>Press <b>Load unpacked</b> and choose this folder:</li>
-     </ol>
-     <div class="path"><code>${esc(e.dir)}</code><button id="copyPath">Copy</button><button id="openPath">Open folder</button></div>
-     <p class="muted">Keep this app open while filling forms. Do not move or delete the folder: Chrome reads the extension from it.</p>`);
-  $('copyPath').onclick = async () => { await window.api.copy(e.dir); toast('Folder path copied.'); };
-  $('openPath').onclick = () => window.api.openExtFolder();
 }
 
 // ---------- start ----------

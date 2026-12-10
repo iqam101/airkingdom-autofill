@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<title>Airkingdom Autofill - Forms</title>
+<link rel="stylesheet" href="bar.css">
+</head>
+<body>
+  <div class="bar">
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="actions">
+      <button id="back" title="Back (Alt+Left)">Back</button>
+      <button id="reload" title="Reload (F5)">Reload</button>
+      <button id="refill" title="Fill this form again from the passenger's details">Fill again</button>
+    </div>
+  </div>
+  <div class="guide" id="guide">
+    <span class="step" id="step"></span>
+    <span class="say" id="say"></span>
+    <button class="next" id="next" title="Mark this form as done and open the next one">Next customer</button>
+  </div>
+  <script src="bar.js"></script>
+</body>
+</html>

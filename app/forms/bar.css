@@ -1,0 +1,39 @@
+:root { --navy: #16325c; --navy-2: #1f4580; --ink: #1b2433; --muted: #5a6577; --line: #c9d1de; --ok: #2f9e5b; --bad: #c4392f; --warn: #d39b1c; --busy: #4b83d6; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #f3f5f8; font: 13px/1.3 "Segoe UI", system-ui, sans-serif; color: var(--ink); user-select: none; overflow: hidden; }
+.bar { display: flex; align-items: flex-end; gap: 10px; height: 46px; padding: 0 10px; background: var(--navy); }
+.tabs { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 230px; min-width: 120px; height: 38px; padding: 0 6px 0 11px;
+  border-radius: 7px 7px 0 0; background: rgba(255,255,255,.12); color: #e9eef7; cursor: default; }
+.tab:hover { background: rgba(255,255,255,.2); }
+.tab.active { background: #f3f5f8; color: var(--ink); }
+.tab .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #9aa6b8; }
+.tab .dot.busy { background: var(--busy); }
+.tab .dot.ok { background: var(--ok); }
+.tab .dot.warn { background: var(--warn); }
+.tab .dot.bad { background: var(--bad); }
+.tab .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tab .name, .tab .site { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab .name { font-weight: 600; }
+.tab .site { font-size: 11px; opacity: .8; }
+.tab .x { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font-size: 16px; line-height: 20px; cursor: pointer; }
+.tab .x:hover { background: rgba(127,127,127,.25); }
+.actions { display: flex; align-items: center; gap: 6px; height: 46px; }
+.actions button { padding: 6px 12px; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; white-space: nowrap; }
+.actions button:hover:not(:disabled) { background: rgba(255,255,255,.12); }
+.actions button.primary { background: #fff; color: var(--navy); border-color: #fff; font-weight: 600; }
+.actions button.primary:hover:not(:disabled) { background: #e8eef8; }
+.actions button:disabled { opacity: .45; cursor: default; }
+.tab .dot.done { background: #fff; box-shadow: inset 0 0 0 2px var(--ok); }
+.tab.done .name { text-decoration: line-through; opacity: .75; }
+.guide { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 12px; background: #fff; border-bottom: 1px solid var(--line); }
+.guide .step { flex: none; padding: 3px 9px; border-radius: 999px; background: #e8eef8; color: var(--navy); font-weight: 600; font-size: 12px; }
+.guide .say { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.guide .say b { font-weight: 600; }
+.guide.wait .say { color: var(--muted); }
+.guide.bad .say { color: var(--bad); }
+.guide .next { flex: none; padding: 6px 14px; border: 1px solid var(--navy); border-radius: 6px; background: var(--navy); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.guide .next:hover:not(:disabled) { background: var(--navy-2); }
+.guide .next:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid #8fb6f0; outline-offset: 1px; }

@@ -83,9 +83,10 @@
 
   async function ebola(run, value) {
     const label = 'Ebola-affected countries (last 21 days)';
-    const boxes = [...document.querySelectorAll('main input[type=checkbox]')]
+    const find = () => [...document.querySelectorAll('main input[type=checkbox]')]
       .map((b) => ({ b, n: firstLine(labelOf(b)) }))
       .filter((x) => ['NONE', 'DR CONGO DRC', 'UGANDA', 'SOUTH SUDAN', 'KENYA'].includes(x.n));
+    const boxes = blank(value) ? find() : (await waitFor(() => { const f = find(); return f.length ? f : null; }, 8000)) || [];
     if (blank(value)) { run.manual(label, 'No answer in the sheet. Select the countries or "None".'); return; }
     if (!boxes.length) { run.add(label, value, 'missing', 'Options not found on the page'); return; }
     if (isNone(value)) { await run.radio(label, boxes.find((x) => x.n === 'NONE').b, 'None'); return; }
@@ -113,12 +114,14 @@
     const radioByLabel = (name, text) =>
       [...document.querySelectorAll(`main input[type=radio][name="${name}"]`)].find((r) => firstLine(labelOf(r)) === text);
 
+    // The site fetches its country lists after the page appears; wait for them.
+    await waitFor(() => byId('f-nat') && AK.realOptions(byId('f-nat')).length > 1, 15000);
     await run.radio('Travelling as', byId('travel-mode-individual'), 'Individual');
     await run.text('Full name', byId('f-name'), p.fullName, { required: true });
     const sex = { M: 'Male', F: 'Female', O: 'Other' }[String(p.gender || '').trim().toUpperCase()[0]] || p.gender;
     await run.select('Gender', byId('f-sex'), sex, { required: true });
     await run.text('Age', byId('f-age'), p.age, { required: true });
-    await run.select('Nationality', byId('f-nat'), p.nationality, { required: true });
+    await run.select('Nationality', byId('f-nat'), p.nationality, { required: true, waitOptions: 8000 });
     await run.text('Passport number', byId('f-pass'), p.passportNo, { required: true });
     await ebola(run, p.ebolaCountries);
 
@@ -127,7 +130,7 @@
     } else {
       run.manual('Journey to India', `Sheet says "${p.journey}". Select the transit option and enter the stopovers by hand.`);
     }
-    await run.select('First country of boarding', byId('f-first-point'), p.boardingCountry, { required: true });
+    await run.select('First country of boarding', byId('f-first-point'), p.boardingCountry, { required: true, waitOptions: 8000 });
     await dateField(run, 'Date of departure', byId('f-first-point-date'), p.departureDate, { required: true });
     await run.text('Airport of first boarding', byId('f-boarding-airport'), p.boardingAirport, { required: true });
 
@@ -194,7 +197,7 @@
     await run.text('Email', byId('f-email-step1'), p.email, { required: true });
     await isdCode(run, 'Mobile country code', byId('f-mobile-isd-step1'), p.mobileCode);
     await run.text('Mobile number', byId('f-mobile-num-step1'), digits(p.mobile), { required: true });
-    run.manual('OTP', 'Press Send OTP and type the code that arrives by email. The extension does not do this. Once the code is accepted it moves on to the next page by itself.', true);
+    run.manual('OTP', 'Press Send OTP and type the code that arrives by email. The app does not do this. Once the code is accepted it moves on to the next page by itself.', true);
   }
 
   const VISA = {
@@ -253,7 +256,7 @@
 
   AK.fillers.airsuvidha = {
     title: 'Air Suvidha',
-    footer: 'Nothing has been submitted. Request and type the OTP. The extension moves through the pages and stops on the last one. Review it, tick the consent boxes and submit yourself.',
+    footer: 'Nothing has been submitted. Request and type the OTP. The app moves through the pages and stops on the last one. Review it, tick the consent boxes and submit yourself.',
     continueButton,
     steps: [
       { key: 'step1', name: 'Personal and travel', present: () => byId('f-name') && byId('f-dest'), fill: step1, advance: otpVerified },

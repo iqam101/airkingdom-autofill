@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const fields = require('./lib/fields');
 const { clean, validate, ageOn, parseMrz } = require('./lib/validate');
 const { readWorkbook, writeTemplate } = require('./lib/excel');
-const { Bridge } = require('./lib/bridge');
+const { Forms, MAX_OPEN } = require('./lib/forms');
 
 // Lets a test run keep its data away from the real customer file.
 if (process.env.AK_USER_DATA) app.setPath('userData', process.env.AK_USER_DATA);
@@ -13,7 +13,6 @@ if (process.env.AK_USER_DATA) app.setPath('userData', process.env.AK_USER_DATA);
 // Day-first dates everywhere, to match the passports and the two forms.
 app.commandLine.appendSwitch('lang', 'en-GB');
 
-const MAX_TABS = 20;
 const SITE_NAMES = { earrival: 'e-Arrival Card', airsuvidha: 'Air Suvidha' };
 
 let win = null;
@@ -31,11 +30,9 @@ const testPreset = () => ({
     countriesVisited: 'None', ebolaCountries: 'None', exposure: 'No', symptoms: 'None',
   },
 });
-let data = { passengers: [], addresses: [], defaults: {}, presets: [testPreset()] };
-const bridge = new Bridge();
+let data = { passengers: [], addresses: [], defaults: {}, presets: [testPreset()], notices: {} };
 let update = { status: app.isPackaged ? 'idle' : 'dev', version: '', percent: 0, message: '' };
-let extNote = '';
-const reloadAsked = new Set();
+let forms = null;
 
 // ---------- storage (encrypted with the Windows account where available) ----------
 const dataFile = () => path.join(app.getPath('userData'), 'customers.dat');
@@ -45,7 +42,7 @@ function load() {
     const buf = fs.readFileSync(dataFile());
     const text = buf.subarray(0, 4).toString() === 'ENC1' ? safeStorage.decryptString(buf.subarray(4)) : buf.toString('utf8');
     const parsed = JSON.parse(text);
-    data = { passengers: parsed.passengers || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {}, presets: parsed.presets || [testPreset()] };
+    data = { passengers: parsed.passengers || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {}, presets: parsed.presets || [testPreset()], notices: parsed.notices || {} };
   } catch { /* first run or unreadable file: start empty */ }
 }
 
@@ -61,19 +58,19 @@ function save() {
   }, 150);
 }
 
-// ---------- extension files ----------
-const bundledExtDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '..', 'extension'));
-const extDir = () => path.join(app.getPath('home'), 'Airkingdom Autofill', 'extension');
-const manifestVersion = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).version; } catch { return null; } };
-
-// Chrome loads the extension from a fixed folder. Each app update rewrites that folder,
-// then asks the running extension to reload itself, which is how the extension updates.
-function deployExtension() {
-  const from = bundledExtDir();
-  const to = extDir();
-  if (app.isPackaged && manifestVersion(from) === manifestVersion(to)) return;
-  fs.mkdirSync(to, { recursive: true });
-  fs.cpSync(from, to, { recursive: true, force: true });
+// ---------- old Chrome extension ----------
+// Versions up to 1.0.4 copied a Chrome extension to this folder. The forms now open inside
+// the app, so the folder is removed and the operator is told once that Chrome no longer needs it.
+function removeOldExtension() {
+  const root = path.join(app.getPath('home'), 'Airkingdom Autofill');
+  const dir = path.join(root, 'extension');
+  if (!fs.existsSync(path.join(dir, 'manifest.json'))) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (!fs.readdirSync(root).length) fs.rmdirSync(root);
+  } catch { /* in use or locked: try again next start */ }
+  data.notices.extensionGone = true;
+  save();
 }
 
 // ---------- passengers ----------
@@ -94,7 +91,7 @@ function applyDefaults(p) {
   return p;
 }
 
-function forExtension(p) {
+function forForm(p) {
   const out = { id: p.id };
   for (const f of fields.FIELDS) out[f.key] = p[f.key] || '';
   out.age = ageOn(p.dob, p.arrivalDate);
@@ -125,7 +122,8 @@ function view() {
     addresses: data.addresses,
     presets: presetsView(),
     defaults: data.defaults,
-    ext: { connected: bridge.connected, version: bridge.extVersion, expected: manifestVersion(bundledExtDir()), note: extNote, error: bridge.error, dir: extDir() },
+    forms: { open: forms ? forms.count : 0 },
+    notices: data.notices,
     update,
     appVersion: app.getVersion(),
   };
@@ -138,30 +136,12 @@ function push() {
 function changed() {
   save();
   push();
-  bridge.send({ type: 'passengers', passengers: data.passengers.map(forExtension) });
 }
 
 const newId = () => crypto.randomBytes(6).toString('hex');
 
-// ---------- bridge ----------
-bridge.on('change', push);
-bridge.on('hello', (version) => {
-  const expected = manifestVersion(bundledExtDir());
-  extNote = '';
-  if (version !== expected) {
-    if (!reloadAsked.has(expected)) {
-      reloadAsked.add(expected);
-      deployExtension();
-      bridge.send({ type: 'reload' });
-      extNote = `Updating the extension to version ${expected}.`;
-    } else {
-      extNote = `Chrome is running extension version ${version}, but this app ships ${expected}. In Chrome, load the extension from the folder shown in Extension setup.`;
-    }
-  }
-  bridge.send({ type: 'welcome', appVersion: app.getVersion() });
-  bridge.send({ type: 'passengers', passengers: data.passengers.map(forExtension) });
-});
-bridge.on('job', (msg) => {
+// ---------- form tabs ----------
+function onFormJob(msg) {
   const [site, id] = String(msg.jobId || '').split(':');
   const p = data.passengers.find((x) => x.id === id);
   if (!p || !SITE_NAMES[site]) return;
@@ -175,7 +155,7 @@ bridge.on('job', (msg) => {
   }
   save();
   push();
-});
+}
 
 // ---------- updates ----------
 function setUpdate(patch) { update = { ...update, ...patch }; push(); }
@@ -221,7 +201,7 @@ function importRows(result) {
 }
 
 ipcMain.handle('meta', () => ({
-  fields: fields.FIELDS, airports: fields.AIRPORTS, addressKeys: fields.ADDRESS_KEYS, contactKeys: fields.CONTACT_DEFAULT_KEYS, siteNames: SITE_NAMES, maxTabs: MAX_TABS,
+  fields: fields.FIELDS, airports: fields.AIRPORTS, addressKeys: fields.ADDRESS_KEYS, contactKeys: fields.CONTACT_DEFAULT_KEYS, siteNames: SITE_NAMES, maxTabs: MAX_OPEN,
 }));
 ipcMain.handle('state', () => view());
 
@@ -323,7 +303,6 @@ ipcMain.handle('savePreset', (_e, name, values) => {
 ipcMain.handle('deletePreset', (_e, id) => { data.presets = data.presets.filter((p) => p.id !== id); save(); push(); return true; });
 
 ipcMain.handle('run', (_e, { ids, sites }) => {
-  if (!bridge.connected) return { error: 'The Chrome extension is not connected. Open Chrome, or see Extension setup.' };
   const jobs = [];
   const blocked = [];
   for (const id of ids) {
@@ -333,24 +312,33 @@ ipcMain.handle('run', (_e, { ids, sites }) => {
     for (const site of sites) {
       if (!SITE_NAMES[site]) continue;
       if (issues.some((i) => i.site === 'both' || i.site === site)) { blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`); continue; }
-      jobs.push({ jobId: `${site}:${p.id}`, site, passenger: forExtension(p) });
+      jobs.push({ jobId: `${site}:${p.id}`, site, passenger: forForm(p) });
     }
   }
   if (!jobs.length) return { error: blocked.length ? 'Every selected passenger has errors to fix first. Open a row to see them.' : 'Nothing selected.' };
-  if (jobs.length > MAX_TABS) return { error: `That would open ${jobs.length} tabs. Select fewer passengers so it stays at ${MAX_TABS} tabs or less per run.` };
+  if (jobs.length > MAX_OPEN) return { error: `That would open ${jobs.length} forms. Select fewer passengers so it stays at ${MAX_OPEN} forms or less at a time.` };
   for (const j of jobs) {
     const p = data.passengers.find((x) => x.id === j.passenger.id);
     p.status = p.status || {};
     p.status[j.site] = { state: 'queued', at: Date.now() };
   }
-  bridge.send({ type: 'run', jobs });
+  const r = forms.open(jobs);
+  if (r.error) {
+    for (const j of jobs) {
+      const p = data.passengers.find((x) => x.id === j.passenger.id);
+      if (p.status[j.site] && p.status[j.site].state === 'queued') delete p.status[j.site];
+    }
+    push();
+    return { error: r.error };
+  }
   save();
   push();
   return { opened: jobs.length, blocked };
 });
+ipcMain.handle('showForms', () => forms.show());
+ipcMain.handle('dismissNotice', (_e, key) => { data.notices[key] = false; save(); push(); return true; });
 
 ipcMain.handle('mrz', (_e, text) => parseMrz(text));
-ipcMain.handle('openExtFolder', () => { deployExtension(); shell.openPath(extDir()); return extDir(); });
 ipcMain.handle('copy', (_e, text) => { clipboard.writeText(String(text)); return true; });
 ipcMain.handle('checkUpdate', () => {
   if (!updater) { setUpdate({ status: 'dev', message: 'Updates work in the installed app, not in the development copy.' }); return false; }
@@ -371,6 +359,11 @@ function createWindow() {
   win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // Closing the main window closes the app, so open forms are confirmed first.
+  win.on('close', (e) => {
+    if (forms.count && !forms.confirmClose(win)) { e.preventDefault(); return; }
+    forms.closeAll();
+  });
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -380,10 +373,17 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     load();
-    try { deployExtension(); } catch (e) { extNote = `Could not write the extension folder: ${e.message}`; }
-    bridge.start();
+    removeOldExtension();
+    forms = new Forms({
+      pagePreload: path.join(__dirname, 'forms.bundle.js'),
+      barPreload: path.join(__dirname, 'forms', 'bar-preload.js'),
+      barHtml: path.join(__dirname, 'forms', 'bar.html'),
+      icon: path.join(__dirname, 'build', 'icon.png'),
+    });
+    forms.on('job', onFormJob);
+    forms.on('change', push);
     createWindow();
     updater = setupUpdater();
   });
-  app.on('window-all-closed', () => { bridge.stop(); app.quit(); });
+  app.on('window-all-closed', () => app.quit());
 }

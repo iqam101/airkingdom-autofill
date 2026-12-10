@@ -1,43 +1,41 @@
 # Airkingdom Autofill
 
-A Windows app and a Chrome extension that fill two Indian arrival forms from a customer sheet:
+A Windows app that fills two Indian arrival forms from a customer sheet:
 
 - e-Arrival Card: https://indianvisaonline.gov.in/earrival/
 - Air Suvidha: https://airsuvidha.civilaviation.gov.in/
 
-The app reads the Excel sheet, checks every value, and sends the passengers to the extension. The extension opens one tab per form, fills it, then reads every field back from the page and compares it with the sheet. The result is shown on the page and in the app.
+The app reads the Excel sheet and checks every value. It opens the forms in its own forms window, one tab per passenger and form, and fills them. After filling, it reads every field back from the page and compares it with the sheet. The result is shown on the page, on the tab and in the main window. No browser extension is needed.
 
-The extension never presses Submit, never types a captcha or an OTP, and never ticks a declaration or consent box. The operator does those.
+The app never presses Submit, never types a captcha or an OTP, and never ticks a declaration or consent box. The operator does those.
 
-Air Suvidha has four pages. After the operator types the OTP on the first page, the extension presses the page's own Continue button, fills the address page and the health page, and stops on the last page (consent and Submit). It only moves on from a page when nothing on that page still needs attention; otherwise it says so and leaves Continue to the operator.
+Air Suvidha has four pages. After the operator types the OTP on the first page, the app presses the page's own Continue button, fills the address page and the health page, and stops on the last page (consent and Submit). It only moves on from a page when nothing on that page still needs attention; otherwise it says so and leaves Continue to the operator.
 
 ## Folders
 
 - `app/` the Windows desktop app (Electron)
-- `extension/` the Chrome extension (the app carries a copy and installs it for the client)
+- `app/forms/` the form fillers (`earrival.js`, `airsuvidha.js`) and the forms window tab strip
 
 ## Client install
 
-1. Run `Airkingdom Autofill Setup x.y.z.exe`. Windows may show a SmartScreen warning because the installer is not code-signed: choose More info, then Run anyway.
-2. Open the app and click the extension status at the top right. It shows the folder to load in Chrome:
-   open `chrome://extensions`, turn on Developer mode, press Load unpacked, choose that folder.
+Run `Airkingdom Autofill Setup x.y.z.exe`. Windows may show a SmartScreen warning because the installer is not code-signed: choose More info, then Run anyway. Nothing else needs installing.
 
-This is done once. The status turns green when Chrome and the app are connected.
+Computers that used version 1.0.4 or earlier also had a Chrome extension. It is no longer used: remove Airkingdom Autofill from `chrome://extensions`. The app says so once after the update.
 
 ## Daily use
 
 1. Download template gives the Excel sheet with the right columns. One row per passenger.
 2. Drop the filled sheet on the app. Rows with problems are marked; click a row to see and fix them.
-3. Select passengers, choose the forms, press Open and fill.
-4. In each tab: review, complete the captcha or OTP, tick the declaration, submit.
+3. Select passengers, choose the forms, press Open and fill. The forms window opens with one tab per passenger and form, and fills them all one after another in the background.
+4. The first form is on screen. The line under the tabs says what to do: type the captcha (e-Arrival) or the OTP (Air Suvidha), tick the declaration, submit. Then press Next customer to go to the next form. The other forms keep filling meanwhile, and the screen never switches by itself.
 
 Saved addresses and defaults holds stay addresses and the agency contact details. A row with no address or no email in the sheet gets the default, so one address can serve many customers.
 
+In the forms window: Fill again refills the form on screen, Reload reloads it (the filled details are then gone until Fill again), Ctrl+W closes a tab. Up to 20 forms can be open at once.
+
 ## Updates
 
-The app checks GitHub Releases at start and every four hours, downloads a newer version and installs it on restart. Check for updates does the same on demand.
-
-The extension updates with the app: the new app rewrites the extension folder and tells the running extension to reload. The client does nothing.
+The app checks GitHub Releases at start and every four hours, downloads a newer version and installs it on restart. Check for updates does the same on demand. The form fillers are part of the app, so they update with it.
 
 ## Releasing a new version
 
@@ -61,11 +59,9 @@ npm install
 npm start
 ```
 
-In development the extension folder is refreshed from `extension/` on every start.
-
 ## When a form changes
 
-The government sites change their pages from time to time. The field mapping for each site is in one file: `extension/content/earrival.js` and `extension/content/airsuvidha.js`. A field the extension cannot find is reported as "Not found" instead of being skipped silently.
+The government sites change their pages from time to time. The field mapping for each site is in one file: `app/forms/earrival.js` and `app/forms/airsuvidha.js`. A field the app cannot find is reported as "Not found" instead of being skipped silently.
 
 ## Checks and presets
 

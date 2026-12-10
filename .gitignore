@@ -12,3 +12,4 @@ app/dist/
 *.csv
 info.txt
 app/main.bundle.js
+app/forms.bundle.js
