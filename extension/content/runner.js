@@ -25,19 +25,52 @@
       try { here = !!step.present(); } catch { here = false; }
       if (!here) continue;
       state.done.add(step.key);
+      const before = new Set(state.run.items.map((i) => i.label));
       try {
         await step.fill(state.job.passenger, state.run);
       } catch (e) {
         state.run.add(`${filler.title} ${step.key}`, '', 'missing', `Filling stopped: ${e && e.message ? e.message : e}`);
       }
+      state.labels[step.key] = new Set(state.run.items.map((i) => i.label).filter((l) => !before.has(l)));
+      state.advance = step.advance && filler.continueButton ? step : null;
       await AK.sleep(400);
       filled = true;
     }
     return filled;
   }
 
+  // Presses the page's own "Continue" button once the filled page is ready and has
+  // nothing left to fix. It is pressed at most once per page and never on the last page.
+  async function tryAdvance(state) {
+    const step = state.advance;
+    if (!step) return false;
+    let ready = false;
+    try { ready = !!step.advance() && !!step.present(); } catch { ready = false; }
+    if (!ready) return false;
+    state.advance = null;
+    const label = `Next page after "${step.name}"`;
+    state.run.verify();
+    const mine = state.labels[step.key] || new Set();
+    const open = state.run.items.filter((i) => mine.has(i.label) &&
+      (i.status === 'mismatch' || i.status === 'missing' || (i.status === 'manual' && !i.optional)));
+    if (open.length) {
+      state.run.manual(label, 'Continue was not pressed, because this page still has details that need attention. Complete them and press Continue yourself.', true);
+      return true;
+    }
+    const button = filler.continueButton();
+    if (!button) {
+      state.run.manual(label, 'The Continue button was not found. Press it yourself.', true);
+      return true;
+    }
+    button.click();
+    const next = filler.steps[filler.steps.indexOf(step) + 1];
+    const moved = await AK.waitFor(() => !step.present() || (next && next.present()), 8000, 250);
+    if (!moved) state.run.manual(label, 'Continue was pressed but the page did not move on. Check the messages on the page, then press Continue yourself.', true);
+    return true;
+  }
+
   async function start(job) {
-    const state = { job, run: new AK.Run(site), done: new Set(), token: Symbol('job') };
+    const state = { job, run: new AK.Run(site), done: new Set(), labels: {}, advance: null, token: Symbol('job') };
     current = state;
     AK.panel(`${filler.title}: filling`, null, 'Please wait. Do not type in the form until this finishes.');
 
@@ -51,13 +84,18 @@
     if (current !== state) return null;
     const summary = publish(state);
 
-    // Later steps (Air Suvidha after the OTP) are filled when they appear.
-    if (filler.steps.length > state.done.size) {
+    // Later steps (Air Suvidha after the OTP) are filled when they appear, and the
+    // page's Continue button is pressed between them.
+    if (filler.steps.length > state.done.size || state.advance) {
       const timer = setInterval(async () => {
         if (current !== state || state.busy) { if (current !== state) clearInterval(timer); return; }
         state.busy = true;
-        try { if (await fillPresentSteps(state)) publish(state); } finally { state.busy = false; }
-        if (state.done.size === filler.steps.length) clearInterval(timer);
+        try {
+          const filled = await fillPresentSteps(state);
+          const advanced = await tryAdvance(state);
+          if (current === state && (filled || advanced)) publish(state);
+        } finally { state.busy = false; }
+        if (state.done.size === filler.steps.length && !state.advance) clearInterval(timer);
       }, 1000);
     }
     return summary;

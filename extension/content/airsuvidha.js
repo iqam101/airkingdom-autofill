@@ -1,6 +1,7 @@
 // Filler for https://airsuvidha.civilaviation.gov.in/  (Air Suvidha health declaration)
-// The form has three steps. Step 1 ends with an OTP that the operator requests and types.
-// Steps 2 and 3 are filled when they appear. Consent boxes and Submit are never touched.
+// The form has four pages. Page 1 ends with an OTP that the operator requests and types.
+// Pages 2 and 3 are filled when they appear, and "Continue" is pressed between pages when a
+// page has nothing left to fix. The last page (consent and Submit) is never touched.
 (() => {
   const { sleep, norm, blank, waitFor, setNative, blur, bestMatch, dmy, digits } = AK;
 
@@ -193,7 +194,7 @@
     await run.text('Email', byId('f-email-step1'), p.email, { required: true });
     await isdCode(run, 'Mobile country code', byId('f-mobile-isd-step1'), p.mobileCode);
     await run.text('Mobile number', byId('f-mobile-num-step1'), digits(p.mobile), { required: true });
-    run.manual('OTP', 'Press Send OTP and type the code that arrives by email. The extension does not do this.');
+    run.manual('OTP', 'Press Send OTP and type the code that arrives by email. The extension does not do this. Once the code is accepted it moves on to the next page by itself.', true);
   }
 
   const VISA = {
@@ -224,7 +225,7 @@
       await run.text('PIN code', byId('f-pin-f'), digits(p.addrPin), { required: true });
       await run.text('Permanent home address', byId('f-homeaddr'), p.homeAddress, { required: true });
     }
-    run.manual('Messenger / alternate contact', 'Choose the messaging app option on the page if it is asked.');
+    run.manual('Messenger / alternate contact', 'Choose the messaging app option on the page if it is asked.', true);
   }
 
   async function step3(p, run) {
@@ -242,13 +243,22 @@
     else run.manual(symptomLabel, `Sheet says "${p.symptoms}". Select the symptoms by hand.`);
   }
 
+  // The "Continue to ..." button that moves to the next page of the form. The final
+  // button on the last page has the class "submit" and different wording, so it can
+  // never be returned here.
+  const continueButton = () => [...document.querySelectorAll('button.btn.primary[type=submit]')].find((b) =>
+    !b.disabled && !b.classList.contains('submit') && /^continue to\b/i.test(b.innerText.trim()) && !/submit/i.test(b.innerText));
+
+  const otpVerified = () => { const s = byId('otp-status'); return !!(s && s.classList.contains('ok')); };
+
   AK.fillers.airsuvidha = {
     title: 'Air Suvidha',
-    footer: 'Nothing has been submitted. Request and type the OTP, review every step, tick the consent boxes and submit yourself.',
+    footer: 'Nothing has been submitted. Request and type the OTP. The extension moves through the pages and stops on the last one. Review it, tick the consent boxes and submit yourself.',
+    continueButton,
     steps: [
-      { key: 'step1', present: () => byId('f-name') && byId('f-dest'), fill: step1 },
-      { key: 'step2', present: () => byId('f-visa') || byId('f-house'), fill: step2 },
-      { key: 'step3', present: () => byId('health-declaration-block') && document.querySelector('input[name="sym"]'), fill: step3 },
+      { key: 'step1', name: 'Personal and travel', present: () => byId('f-name') && byId('f-dest'), fill: step1, advance: otpVerified },
+      { key: 'step2', name: 'Address and contact', present: () => byId('f-visa') || byId('f-house'), fill: step2, advance: () => true },
+      { key: 'step3', name: 'Health declaration', present: () => byId('health-declaration-block') && document.querySelector('input[name="sym"]'), fill: step3, advance: () => true },
     ],
   };
 })();

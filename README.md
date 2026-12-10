@@ -9,6 +9,8 @@ The app reads the Excel sheet, checks every value, and sends the passengers to t
 
 The extension never presses Submit, never types a captcha or an OTP, and never ticks a declaration or consent box. The operator does those.
 
+Air Suvidha has four pages. After the operator types the OTP on the first page, the extension presses the page's own Continue button, fills the address page and the health page, and stops on the last page (consent and Submit). It only moves on from a page when nothing on that page still needs attention; otherwise it says so and leaves Continue to the operator.
+
 ## Folders
 
 - `app/` the Windows desktop app (Electron)

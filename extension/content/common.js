@@ -124,7 +124,8 @@
       return item;
     }
 
-    manual(label, note) { this.add(label, '', 'manual', note); }
+    // `optional` marks a reminder that does not hold back moving to the next page.
+    manual(label, note, optional) { this.add(label, '', 'manual', note).optional = !!optional; }
 
     async text(label, el, value, opts = {}) {
       if (blank(value)) { if (opts.required) this.manual(label, 'No value in the sheet'); return false; }
