@@ -1,0 +1,13 @@
+node_modules/
+app/dist/
+
+# Customer documents and test data must never be pushed
+*.pdf
+*.jpg
+*.jpeg
+*.png
+!extension/icons/*.png
+!app/build/icon.png
+*.xlsx
+*.csv
+info.txt

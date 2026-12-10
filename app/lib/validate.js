@@ -1,0 +1,204 @@
+// Cleans raw values into one canonical shape and checks a passenger before any form is opened.
+const { FIELDS, AIRPORTS, STATES } = require('./fields');
+
+const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const pad = (n) => String(n).padStart(2, '0');
+const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12 };
+
+function validYmd(y, m, d) {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? `${y}-${pad(m)}-${pad(d)}` : null;
+}
+
+// Accepts Excel dates and day-first text (05/12/2026, 05-12-2026, 5 Dec 2026, 2026-12-05).
+// Returns { value: 'YYYY-MM-DD' } or { value: '', bad: original }.
+function toDate(v) {
+  if (v === null || v === undefined || v === '') return { value: '' };
+  if (v instanceof Date && !isNaN(v)) return { value: `${v.getUTCFullYear()}-${pad(v.getUTCMonth() + 1)}-${pad(v.getUTCDate())}` };
+  if (typeof v === 'number' && v > 20000 && v < 80000) {
+    const dt = new Date(Math.round((v - 25569) * 86400000));
+    return { value: `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}` };
+  }
+  const s = squash(v);
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
+  let out = m ? validYmd(+m[1], +m[2], +m[3]) : null;
+  if (!out) { m = /^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})$/.exec(s); if (m) out = validYmd(+m[3], +m[2], +m[1]); }
+  if (!out) {
+    m = /^(\d{1,2})[-/ ]?([A-Za-z]{3,9})[-/ ,]*(\d{4})$/.exec(s);
+    const mon = m ? MONTHS[m[2].slice(0, 4).toUpperCase()] || MONTHS[m[2].slice(0, 3).toUpperCase()] : null;
+    if (mon) out = validYmd(+m[3], mon, +m[1]);
+  }
+  return out ? { value: out } : { value: '', bad: s };
+}
+
+function toTime(v) {
+  if (v === null || v === undefined || v === '') return { value: '' };
+  if (v instanceof Date && !isNaN(v)) return { value: `${pad(v.getUTCHours())}:${pad(v.getUTCMinutes())}` };
+  if (typeof v === 'number' && v >= 0 && v < 1) {
+    const mins = Math.round(v * 1440);
+    return { value: `${pad(Math.floor(mins / 60) % 24)}:${pad(mins % 60)}` };
+  }
+  const s = squash(v).toUpperCase();
+  const m = /^(\d{1,2})[:.]?(\d{2})?\s*(AM|PM)?$/.exec(s.replace(/\s*HRS?$/, ''));
+  if (!m) return { value: '', bad: s };
+  let h = +m[1];
+  const min = +(m[2] || 0);
+  if (m[3] === 'PM' && h < 12) h += 12;
+  if (m[3] === 'AM' && h === 12) h = 0;
+  return h < 24 && min < 60 ? { value: `${pad(h)}:${pad(min)}` } : { value: '', bad: s };
+}
+
+function toAirport(v) {
+  const s = squash(v);
+  if (!s) return { value: '' };
+  const n = norm(s);
+  const code = (/\(([A-Za-z]{3})\)/.exec(s) || [])[1];
+  const hit = AIRPORTS.find(([c, name]) => c === n || (code && c === code.toUpperCase()) || norm(name) === n)
+    || AIRPORTS.find(([, name]) => n.startsWith(norm(name)) || norm(name).startsWith(n));
+  return hit ? { value: hit[0] } : { value: '', bad: s };
+}
+
+function toEnum(v, options) {
+  const s = squash(v);
+  if (!s) return { value: '' };
+  const n = norm(s);
+  const tight = (x) => norm(x).replace(/ /g, '');
+  const hit = options.find((o) => norm(o) === n) || options.find((o) => tight(o) === tight(s))
+    || options.find((o) => norm(o).startsWith(n) || n.startsWith(norm(o)));
+  return hit ? { value: hit } : { value: '', bad: s };
+}
+
+// Sheets often give the nationality as an adjective. The forms list countries.
+const DEMONYMS = {
+  'SRI LANKAN': 'Sri Lanka', SRILANKAN: 'Sri Lanka', INDIAN: 'India', MALDIVIAN: 'Maldives', BANGLADESHI: 'Bangladesh', PAKISTANI: 'Pakistan',
+  NEPALESE: 'Nepal', NEPALI: 'Nepal', BRITISH: 'United Kingdom', AMERICAN: 'United States', AUSTRALIAN: 'Australia', CANADIAN: 'Canada',
+  GERMAN: 'Germany', FRENCH: 'France', ITALIAN: 'Italy', SWISS: 'Switzerland', DUTCH: 'Netherlands', NORWEGIAN: 'Norway', SWEDISH: 'Sweden',
+  DANISH: 'Denmark', MALAYSIAN: 'Malaysia', SINGAPOREAN: 'Singapore', CHINESE: 'China', JAPANESE: 'Japan', THAI: 'Thailand', EMIRATI: 'United Arab Emirates',
+  'NEW ZEALANDER': 'New Zealand', 'SOUTH AFRICAN': 'South Africa', RUSSIAN: 'Russia', QATARI: 'Qatar', SAUDI: 'Saudi Arabia', KUWAITI: 'Kuwait', OMANI: 'Oman',
+};
+
+const GENDER = { M: 'Male', MALE: 'Male', F: 'Female', FEMALE: 'Female', O: 'Other', OTHER: 'Other', X: 'Other' };
+
+// Turns one raw record (from Excel or the edit form) into canonical values.
+// Anything that could not be understood is kept in `_bad` so it is reported, never guessed.
+function clean(raw) {
+  const out = { _bad: {} };
+  for (const f of FIELDS) {
+    const v = raw[f.key];
+    let r;
+    if (f.type === 'date') r = toDate(v);
+    else if (f.type === 'time') r = toTime(v);
+    else if (f.type === 'airport') r = toAirport(v);
+    else if (f.key === 'gender') { const s = squash(v); r = !s ? { value: '' } : GENDER[norm(s)] ? { value: GENDER[norm(s)] } : { value: '', bad: s }; }
+    else if (f.key === 'addrState') r = toEnum(String(v ?? '').replace(/pondicherry/i, 'Puducherry').replace(/orissa/i, 'Odisha'), STATES);
+    else if (f.type === 'enum') r = toEnum(v, f.options);
+    else r = { value: squash(v) };
+    let val = r.value;
+    if (f.upper) val = val.toUpperCase();
+    if (f.key === 'passportNo' || f.key === 'flightNo' || f.key === 'seat') val = val.replace(/[^A-Z0-9]/g, '');
+    if (['mobileCode', 'emergencyCode', 'addrPin'].includes(f.key)) val = val.replace(/\D/g, '');
+    if (['mobile', 'emergency'].includes(f.key)) val = val.replace(/[^\d]/g, '');
+    if (f.key === 'email') val = val.toLowerCase();
+    if (f.key === 'nationality' && DEMONYMS[norm(val)]) val = DEMONYMS[norm(val)];
+    out[f.key] = val;
+    if (r.bad) out._bad[f.key] = r.bad;
+  }
+  return out;
+}
+
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const show = (iso) => iso.split('-').reverse().join('/');
+
+function ageOn(dob, onDate) {
+  if (!dob || !onDate) return '';
+  const [by, bm, bd] = dob.split('-').map(Number);
+  const [y, m, d] = onDate.split('-').map(Number);
+  let age = y - by;
+  if (m < bm || (m === bm && d < bd)) age -= 1;
+  return age >= 0 && age < 130 ? String(age) : '';
+}
+
+// Returns [{ field, level: 'error'|'warning', site, message }]
+function validate(p, all = []) {
+  const issues = [];
+  const add = (field, level, message, site) => issues.push({ field, level, message, site: site || (FIELDS.find((f) => f.key === field) || {}).site || 'both' });
+  const today = todayIso();
+
+  for (const f of FIELDS) {
+    const bad = p._bad && p._bad[f.key];
+    if (bad) add(f.key, 'error', `"${bad}" is not a valid ${f.label.toLowerCase()}`);
+    else if (f.required && !p[f.key]) add(f.key, 'error', `${f.label} is missing`);
+    else if (f.declaration && !p[f.key]) add(f.key, 'warning', `${f.label} is empty, so it will be left for you to answer on the form`);
+  }
+
+  if (p.fullName && !/^[A-Z][A-Z .'-]*$/.test(p.fullName)) add('fullName', 'warning', 'Name has characters other than letters. Check it against the passport');
+  if (p.fullName && p.fullName.split(' ').length < 2) add('fullName', 'warning', 'Name is a single word. Check it against the passport');
+  if (p.passportNo && !/^[A-Z0-9]{6,12}$/.test(p.passportNo)) add('passportNo', 'error', 'Passport number should be 6 to 12 letters and digits');
+  if (p.passportNo && all.filter((o) => o.passportNo === p.passportNo).length > 1) add('passportNo', 'warning', 'Another passenger in the list has the same passport number');
+
+  if (p.dob) {
+    if (p.dob > today) add('dob', 'error', 'Date of birth is in the future');
+    else if (p.dob < '1900-01-01') add('dob', 'error', 'Date of birth is too far in the past');
+  }
+  if (p.passportExpiry) {
+    const ref = p.arrivalDate && p.arrivalDate > today ? p.arrivalDate : today;
+    if (p.passportExpiry < ref) add('passportExpiry', 'error', `Passport expires on ${show(p.passportExpiry)}, before the arrival`);
+    else if (p.passportExpiry < addDays(ref, 180)) add('passportExpiry', 'warning', `Passport expires on ${show(p.passportExpiry)}, less than 6 months after arrival`);
+  }
+  if (p.arrivalDate) {
+    if (p.arrivalDate < today) add('arrivalDate', 'error', 'Arrival date has already passed');
+    else if (p.arrivalDate > addDays(today, 3)) add('arrivalDate', 'warning', `Air Suvidha only accepts forms within 72 hours of arrival. Fill it from ${show(addDays(p.arrivalDate, -3))}`, 'airsuvidha');
+  }
+  if (p.departureDate && p.arrivalDate) {
+    if (p.departureDate > p.arrivalDate) add('departureDate', 'error', 'Departure date is after the arrival date');
+    else if (p.departureDate < addDays(p.arrivalDate, -3)) add('departureDate', 'warning', 'Departure is more than 3 days before arrival. Check the dates');
+  }
+  if (p.arrivalTime && +p.arrivalTime.slice(3) % 15 !== 0) add('arrivalTime', 'warning', 'Air Suvidha lists arrival times in 15-minute steps. Choose the nearest one on the form');
+  const from = p.stayFrom || p.arrivalDate;
+  if (p.stayFrom && p.arrivalDate && p.stayFrom < p.arrivalDate) add('stayFrom', 'error', 'Stay starts before the arrival date');
+  if (p.stayTo && from && p.stayTo < from) add('stayTo', 'error', 'Stay ends before it starts');
+
+  if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(p.email)) add('email', 'error', 'Email address is not valid');
+  if (p.mobileCode && !/^\d{1,4}$/.test(p.mobileCode)) add('mobileCode', 'error', 'Country code should be 1 to 4 digits');
+  if (p.mobile && !/^\d{6,15}$/.test(p.mobile)) add('mobile', 'error', 'Mobile number should be 6 to 15 digits');
+  if (p.mobile && p.mobile.length > 10) add('mobile', 'warning', 'Air Suvidha accepts at most 10 digits here', 'airsuvidha');
+  if (p.mobileCode === '91' && p.mobile && !/^[6-9]\d{9}$/.test(p.mobile)) add('mobile', 'error', 'Indian mobile numbers have 10 digits and start with 6, 7, 8 or 9');
+  if (p.emergency && !/^\d{6,15}$/.test(p.emergency)) add('emergency', 'error', 'Emergency number should be 6 to 15 digits');
+  if (p.emergency && !p.emergencyCode) add('emergencyCode', 'error', 'Emergency number needs a country code');
+  if (p.addrPin && !/^[1-9]\d{5}$/.test(p.addrPin)) add('addrPin', 'error', 'Indian PIN codes have 6 digits');
+  if (p.homeAddress && p.homeAddress.length < 10) add('homeAddress', 'error', 'Home address is too short. Air Suvidha needs at least 10 characters');
+  if (p.seat && p.seat.length > 4) add('seat', 'error', 'Seat number is at most 4 characters');
+  if (p.flightNo && !/^[A-Z0-9]{2}\d{1,4}[A-Z]?$/.test(p.flightNo)) add('flightNo', 'warning', 'Flight number looks unusual. Check it against the ticket');
+
+  return issues;
+}
+
+// Reads the two machine-readable lines of a passport and checks their check digits.
+function parseMrz(text) {
+  const lines = String(text || '').toUpperCase().split(/\r?\n/).map((l) => l.replace(/\s+/g, '')).filter((l) => l.length >= 40);
+  if (lines.length < 2) return { error: 'Paste both lines from the bottom of the passport page (44 characters each).' };
+  const [l1, l2] = [lines[lines.length - 2].padEnd(44, '<'), lines[lines.length - 1].padEnd(44, '<')];
+  const val = (c) => (c === '<' ? 0 : c >= '0' && c <= '9' ? +c : c.charCodeAt(0) - 55);
+  const check = (s) => String([...s].reduce((sum, c, i) => sum + val(c) * [7, 3, 1][i % 3], 0) % 10);
+  const [surname, given] = l1.slice(5).split('<<');
+  const number = l2.slice(0, 9);
+  const dob = l2.slice(13, 19);
+  const failed = [];
+  if (check(number) !== l2[9]) failed.push('passport number');
+  if (check(dob) !== l2[19]) failed.push('date of birth');
+  const yy = +dob.slice(0, 2);
+  const year = yy > new Date().getFullYear() % 100 ? 1900 + yy : 2000 + yy;
+  return {
+    failed,
+    surname: (surname || '').replace(/</g, ' ').trim(),
+    given: (given || '').replace(/</g, ' ').trim(),
+    passportNo: number.replace(/</g, ''),
+    countryCode: l2.slice(10, 13).replace(/</g, ''),
+    dob: validYmd(year, +dob.slice(2, 4), +dob.slice(4, 6)) || '',
+    gender: { M: 'Male', F: 'Female' }[l2[20]] || 'Other',
+  };
+}
+
+module.exports = { clean, validate, ageOn, parseMrz, norm, toDate, toTime, toAirport, todayIso };

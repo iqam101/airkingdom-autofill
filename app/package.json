@@ -1,0 +1,34 @@
+{
+  "name": "airkingdom-autofill",
+  "productName": "Airkingdom Autofill",
+  "version": "1.0.0",
+  "description": "Fills the India e-Arrival Card and Air Suvidha forms from a customer sheet.",
+  "author": "Airkingdom",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always",
+    "set-version": "node scripts/set-version.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9",
+    "exceljs": "^4.4.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.airkingdom.autofill",
+    "productName": "Airkingdom Autofill",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "lib/**", "renderer/**", "package.json"],
+    "extraResources": [{ "from": "../extension", "to": "extension" }],
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "Airkingdom Autofill" },
+    "publish": [{ "provider": "github", "owner": "iqam101", "repo": "airkingdom-autofill" }]
+  }
+}

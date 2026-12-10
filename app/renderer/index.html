@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<title>Airkingdom Autofill</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="mark">AK</span><span>Airkingdom Autofill</span></div>
+    <div class="top-right">
+      <button class="pill" id="extPill" title="Extension setup"><span class="dot"></span><span id="extText">Extension</span></button>
+      <button class="ghost light" id="updateBtn">Check for updates</button>
+      <span class="version" id="version"></span>
+    </div>
+  </header>
+
+  <div class="notice" id="notice" hidden></div>
+
+  <div class="toolbar">
+    <button class="primary" id="importBtn">Import Excel sheet</button>
+    <button id="addBtn">Add passenger</button>
+    <button id="templateBtn">Download template</button>
+    <button id="settingsBtn">Saved addresses and defaults</button>
+    <span class="spacer"></span>
+    <label class="check"><input type="checkbox" id="hideDone"> Hide done</label>
+    <input type="search" id="search" placeholder="Search name or passport" aria-label="Search">
+  </div>
+
+  <main id="main">
+    <div class="empty" id="empty">
+      <h2>Drop the customer Excel sheet here</h2>
+      <p>Or use Import Excel sheet. One row per passenger. Download the template to see the columns.</p>
+    </div>
+    <div class="table-wrap" id="tableWrap" hidden>
+      <table id="table">
+        <thead>
+          <tr>
+            <th class="c-check"><input type="checkbox" id="selectAll" aria-label="Select all"></th>
+            <th>Passenger</th>
+            <th>Passport</th>
+            <th>Arrival</th>
+            <th>Flight</th>
+            <th>Stay in India</th>
+            <th>Data check</th>
+            <th>e-Arrival Card</th>
+            <th>Air Suvidha</th>
+            <th class="c-done">Done</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="dropveil" id="dropveil" hidden><div>Drop to import</div></div>
+  </main>
+
+  <footer class="bar">
+    <span id="selCount">No passengers selected</span>
+    <span class="spacer"></span>
+    <button id="tripBtn" disabled>Set trip details</button>
+    <button id="deleteBtn" class="danger" disabled>Remove</button>
+    <span class="sep"></span>
+    <label class="check"><input type="checkbox" id="siteEarrival" checked> e-Arrival Card</label>
+    <label class="check"><input type="checkbox" id="siteAirsuvidha" checked> Air Suvidha</label>
+    <button class="primary" id="runBtn" disabled>Open and fill</button>
+  </footer>
+
+  <aside class="drawer" id="drawer" hidden>
+    <div class="drawer-head">
+      <h2 id="drawerTitle">Passenger</h2>
+      <button class="ghost" id="drawerClose" aria-label="Close">Close</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+    <div class="drawer-foot">
+      <span class="muted" id="drawerNote"></span>
+      <span class="spacer"></span>
+      <button id="drawerCancel">Cancel</button>
+      <button class="primary" id="drawerSave">Save</button>
+    </div>
+  </aside>
+  <div class="veil" id="veil" hidden></div>
+
+  <dialog id="dialog">
+    <div class="dialog-head"><h2 id="dialogTitle"></h2><button class="ghost" id="dialogClose">Close</button></div>
+    <div class="dialog-body" id="dialogBody"></div>
+    <div class="dialog-foot" id="dialogFoot"></div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="renderer.js"></script>
+</body>
+</html>

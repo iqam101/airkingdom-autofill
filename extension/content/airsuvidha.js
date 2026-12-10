@@ -1,0 +1,254 @@
+// Filler for https://airsuvidha.civilaviation.gov.in/  (Air Suvidha health declaration)
+// The form has three steps. Step 1 ends with an OTP that the operator requests and types.
+// Steps 2 and 3 are filled when they appear. Consent boxes and Submit are never touched.
+(() => {
+  const { sleep, norm, blank, waitFor, setNative, blur, bestMatch, dmy, digits } = AK;
+
+  const byId = (id) => document.getElementById(id);
+  const labelOf = (input) => {
+    const l = input.closest('label') || (input.id && document.querySelector(`label[for="${CSS.escape(input.id)}"]`));
+    return (l ? l.innerText : input.parentElement ? input.parentElement.innerText : '').trim();
+  };
+  const firstLine = (s) => norm(String(s).split('\n')[0]);
+  const isNone = (v) => /^(none|no|nil|n\/a|na|none of above|none of the above)$/i.test(String(v ?? '').trim());
+
+  // Searchable drop-down used for airport, airline and some step-2 fields.
+  async function pick(run, label, input, value, opts = {}) {
+    if (blank(value)) { if (opts.required) run.manual(label, 'No value in the sheet'); return false; }
+    if (!input) { run.add(label, value, 'missing', 'Field not found on the page'); return false; }
+    await waitFor(() => !input.disabled, 6000);
+    const wrap = input.closest('.searchable-select') || input.parentElement;
+    const options = () => [...wrap.querySelectorAll('[role=option]')];
+    const open = async () => {
+      input.focus();
+      setNative(input, '');
+      if (!options().length) { setNative(input, String(value).trim().slice(0, 2)); await sleep(350); }
+      if (!options().length) { input.click(); await sleep(350); }
+      return waitFor(() => (options().length ? options() : null), 3000);
+    };
+    let opt = await open();
+    let hit = opt && bestMatch(opt.map((o) => ({ text: o.innerText, o })), value);
+    if (!hit) {
+      // The typed letters may have filtered the list; look at the full list once.
+      setNative(input, '');
+      await sleep(350);
+      opt = options();
+      hit = opt.length ? bestMatch(opt.map((o) => ({ text: o.innerText, o })), value) : null;
+    }
+    if (!hit) {
+      if (opts.other) {
+        const other = options().find((o) => norm(o.innerText) === 'OTHER');
+        if (other) {
+          other.click();
+          await sleep(400);
+          const free = await waitFor(() => byId(opts.other), 3000);
+          run.add(label, 'Other', 'pending', '', () => ({ actual: input.value, ok: norm(input.value) === 'OTHER' }));
+          await run.text(`${label} (typed)`, free, value);
+          return true;
+        }
+      }
+      setNative(input, '');
+      blur(input);
+      run.add(label, value, 'mismatch', 'No matching option in the list');
+      return false;
+    }
+    const text = hit.o.innerText.trim();
+    hit.o.click();
+    await sleep(400);
+    run.add(label, text, 'pending', '', () => ({ actual: input.value, ok: norm(input.value) === norm(text) }));
+    return true;
+  }
+
+  // Handles a field whose control type we cannot know in advance (steps behind the OTP).
+  async function auto(run, label, el, value, opts = {}) {
+    if (el && el.tagName === 'SELECT') return run.select(label, el, value, opts);
+    if (el && el.getAttribute('role') === 'combobox') return pick(run, label, el, value, opts);
+    return run.text(label, el, value, opts);
+  }
+
+  async function dateField(run, label, el, iso, opts = {}) {
+    const ok = await run.text(label, el, dmy(iso, '-'), opts);
+    if (ok && el) {
+      const native = el.parentElement && el.parentElement.parentElement
+        ? el.parentElement.parentElement.querySelector('input[type=date]') : null;
+      if (native && ((native.min && iso < native.min) || (native.max && iso > native.max))) {
+        const item = run.items.find((x) => x.label === label);
+        item.check = () => ({ actual: el.value, ok: false });
+        item.note = `Outside the dates the form accepts (${dmy(native.min, '-')} to ${dmy(native.max, '-')})`;
+      }
+    }
+    return ok;
+  }
+
+  async function ebola(run, value) {
+    const label = 'Ebola-affected countries (last 21 days)';
+    const boxes = [...document.querySelectorAll('main input[type=checkbox]')]
+      .map((b) => ({ b, n: firstLine(labelOf(b)) }))
+      .filter((x) => ['NONE', 'DR CONGO DRC', 'UGANDA', 'SOUTH SUDAN', 'KENYA'].includes(x.n));
+    if (blank(value)) { run.manual(label, 'No answer in the sheet. Select the countries or "None".'); return; }
+    if (!boxes.length) { run.add(label, value, 'missing', 'Options not found on the page'); return; }
+    if (isNone(value)) { await run.radio(label, boxes.find((x) => x.n === 'NONE').b, 'None'); return; }
+    run.manual(label, `Sheet says "${value}". Select the countries and enter the visit dates by hand.`);
+  }
+
+  async function isdCode(run, label, button, code) {
+    const want = '+' + digits(code);
+    if (blank(code)) { run.manual(label, 'No value in the sheet'); return; }
+    if (!button) { run.add(label, want, 'missing', 'Field not found on the page'); return; }
+    const shown = () => (button.querySelector('.mobile-isd-select__code') || button).innerText.trim().split('\n')[0];
+    if (shown() !== want) {
+      button.click();
+      const opts = await waitFor(() => {
+        const o = [...button.parentElement.querySelectorAll('[role=option]')];
+        return o.length ? o : null;
+      }, 3000);
+      const hit = opts && opts.find((o) => o.innerText.replace(/\s+/g, ' ').trim().endsWith(' ' + want));
+      if (hit) { hit.click(); await sleep(300); } else if (button.getAttribute('aria-expanded') === 'true') button.click();
+    }
+    run.add(label, want, 'pending', '', () => ({ actual: shown(), ok: shown() === want }));
+  }
+
+  async function step1(p, run) {
+    const radioByLabel = (name, text) =>
+      [...document.querySelectorAll(`main input[type=radio][name="${name}"]`)].find((r) => firstLine(labelOf(r)) === text);
+
+    await run.radio('Travelling as', byId('travel-mode-individual'), 'Individual');
+    await run.text('Full name', byId('f-name'), p.fullName, { required: true });
+    const sex = { M: 'Male', F: 'Female', O: 'Other' }[String(p.gender || '').trim().toUpperCase()[0]] || p.gender;
+    await run.select('Gender', byId('f-sex'), sex, { required: true });
+    await run.text('Age', byId('f-age'), p.age, { required: true });
+    await run.select('Nationality', byId('f-nat'), p.nationality, { required: true });
+    await run.text('Passport number', byId('f-pass'), p.passportNo, { required: true });
+    await ebola(run, p.ebolaCountries);
+
+    if (blank(p.journey) || /direct/i.test(p.journey)) {
+      await run.radio('Journey to India', byId('journey-direct-india'), 'Direct to India');
+    } else {
+      run.manual('Journey to India', `Sheet says "${p.journey}". Select the transit option and enter the stopovers by hand.`);
+    }
+    await run.select('First country of boarding', byId('f-first-point'), p.boardingCountry, { required: true });
+    await dateField(run, 'Date of departure', byId('f-first-point-date'), p.departureDate, { required: true });
+    await run.text('Airport of first boarding', byId('f-boarding-airport'), p.boardingAirport, { required: true });
+
+    const gotAirport = await pick(run, 'Arrival airport in India', byId('f-dest'), p.arrivalAirport, { required: true });
+    if (gotAirport) {
+      await sleep(500);
+      const gotAirline = await pick(run, 'Airline', byId('f-airline'), p.airline, { required: true, other: 'f-airline-other' });
+      const flight = String(p.flightNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (blank(flight)) {
+        run.manual('Flight number', 'No value in the sheet');
+      } else if (gotAirline) {
+        const sel = byId('f-flight-select');
+        await waitFor(() => (sel && !sel.disabled && AK.realOptions(sel).length) || byId('f-flight'), 6000);
+        const listed = sel && [...sel.options].find((o) => o.value.toUpperCase().replace(/[^A-Z0-9]/g, '') === flight);
+        if (listed) {
+          await run.select('Flight number', sel, listed.value);
+        } else if (sel && [...sel.options].some((o) => o.value === 'Other')) {
+          await run.select('Flight number', sel, 'Other');
+          const free = await waitFor(() => byId('f-flight'), 3000);
+          await run.text('Flight number (typed)', free, flight, { note: 'Not in the airline list, typed under Other' });
+        } else {
+          await run.text('Flight number', byId('f-flight'), flight);
+        }
+      } else {
+        run.add('Flight number', flight, 'mismatch', 'Needs the airline to be selected first');
+      }
+    } else {
+      if (!blank(p.airline)) run.add('Airline', p.airline, 'mismatch', 'Needs the arrival airport to be selected first');
+      if (!blank(p.flightNo)) run.add('Flight number', p.flightNo, 'mismatch', 'Needs the arrival airport to be selected first');
+    }
+    await run.text('Seat number', byId('f-seat'), p.seat);
+
+    if (await dateField(run, 'Arrival date', byId('f-arrival-date'), p.arrivalDate, { required: true })) await sleep(400);
+    const time = byId('f-arrival-time');
+    if (blank(p.arrivalTime)) run.manual('Arrival time (IST)', 'No value in the sheet');
+    else if (time && [...time.options].some((o) => o.value === p.arrivalTime)) await run.select('Arrival time (IST)', time, p.arrivalTime);
+    else run.add('Arrival time (IST)', p.arrivalTime, 'mismatch', 'Not offered by the form. It lists 15-minute steps and no times already past.');
+
+    // The form drops the onward-travel and places-to-visit sections when no
+    // Ebola-affected country is declared, so they are only filled when present.
+    await sleep(400);
+    const onwardShown = document.querySelector('main input[type=radio][name="travelType"]');
+    if (!onwardShown) {
+      // not asked
+    } else if (blank(p.onwardTravel) || isNone(p.onwardTravel)) {
+      await run.radio('Onward travel', radioByLabel('travelType', 'NONE'), 'None');
+    } else {
+      run.manual('Onward travel', `Sheet says "${p.onwardTravel}". Select it and enter the details by hand.`);
+    }
+
+    const vState = byId('visit-state-0');
+    if (!vState) {
+      // not asked
+    } else if (await run.select('Place to visit: state', vState, p.addrState, { required: true })) {
+      await run.select('Place to visit: district', byId('visit-district-0'), p.addrDistrict, { required: true, waitOptions: 8000 });
+    } else if (!blank(p.addrDistrict)) {
+      run.add('Place to visit: district', p.addrDistrict, 'mismatch', 'Needs the state to be selected first');
+    }
+    if (vState) {
+      await dateField(run, 'Visit from', byId('visit-from-0'), p.stayFrom || p.arrivalDate, { required: true });
+      await dateField(run, 'Visit until', byId('visit-to-0'), p.stayTo, { required: true });
+    }
+
+    await run.text('Email', byId('f-email-step1'), p.email, { required: true });
+    await isdCode(run, 'Mobile country code', byId('f-mobile-isd-step1'), p.mobileCode);
+    await run.text('Mobile number', byId('f-mobile-num-step1'), digits(p.mobile), { required: true });
+    run.manual('OTP', 'Press Send OTP and type the code that arrives by email. The extension does not do this.');
+  }
+
+  const VISA = {
+    TOURIST: 'Tourist Visa', BUSINESS: 'Business Visa', MEDICAL: 'Medical Visa', CONFERENCE: 'Conference Visa',
+    RESEARCH: 'Research Visa', STUDY: 'Student Visa', STUDENT: 'Student Visa', EMPLOYMENT: 'Employment Visa',
+    'OFFICIAL DIPLOMATIC': 'Diplomat Visa / UN Diplomat Visa / Official',
+  };
+
+  async function step2(p, run) {
+    const indian = byId('f-house');
+    if (indian) {
+      await run.text('House / building', indian, p.addrLine1, { required: true });
+      await run.text('Street / area', byId('f-street'), p.addrLine2);
+      if (await auto(run, 'Address state', byId('f-state'), p.addrState, { required: true })) {
+        await auto(run, 'Address district', byId('f-district'), p.addrDistrict, { required: true, waitOptions: 8000 });
+      }
+      await run.text('PIN code', byId('f-pin'), digits(p.addrPin), { required: true });
+    } else {
+      const visa = p.visaType || VISA[norm(p.purpose)] || '';
+      await run.select('Visa type', byId('f-visa'), visa, { required: true });
+      await run.select('Stay type', byId('f-stay-type'), p.stayType, { required: true });
+      await sleep(300);
+      await run.text('Hotel / house name or number', byId('f-hotel-num'), p.addrLine1, { required: true });
+      await run.text('Street / area', byId('f-hotel-street'), p.addrLine2);
+      if (await auto(run, 'Stay state', byId('f-hotel-state'), p.addrState, { required: true })) {
+        await auto(run, 'Stay district', byId('f-hotel-district'), p.addrDistrict, { required: true, waitOptions: 8000 });
+      }
+      await run.text('PIN code', byId('f-pin-f'), digits(p.addrPin), { required: true });
+      await run.text('Permanent home address', byId('f-homeaddr'), p.homeAddress, { required: true });
+    }
+    run.manual('Messenger / alternate contact', 'Choose the messaging app option on the page if it is asked.');
+  }
+
+  async function step3(p, run) {
+    const block = byId('health-declaration-block');
+    const exposureLabel = 'Contact / exposure history';
+    if (blank(p.exposure)) run.manual(exposureLabel, 'No answer in the sheet.');
+    else if (isNone(p.exposure)) {
+      const no = [...block.querySelectorAll('input[type=radio]')].find((r) => firstLine(labelOf(r)) === 'NO' || /^no$/i.test(r.value));
+      await run.radio(exposureLabel, no, 'No');
+    } else run.manual(exposureLabel, `Sheet says "${p.exposure}". Answer it by hand.`);
+
+    const symptomLabel = 'Current symptoms';
+    if (blank(p.symptoms)) run.manual(symptomLabel, 'No answer in the sheet.');
+    else if (isNone(p.symptoms)) await run.radio(symptomLabel, block.querySelector('input[name="sym"][value="none"]'), 'None');
+    else run.manual(symptomLabel, `Sheet says "${p.symptoms}". Select the symptoms by hand.`);
+  }
+
+  AK.fillers.airsuvidha = {
+    title: 'Air Suvidha',
+    footer: 'Nothing has been submitted. Request and type the OTP, review every step, tick the consent boxes and submit yourself.',
+    steps: [
+      { key: 'step1', present: () => byId('f-name') && byId('f-dest'), fill: step1 },
+      { key: 'step2', present: () => byId('f-visa') || byId('f-house'), fill: step2 },
+      { key: 'step3', present: () => byId('health-declaration-block') && document.querySelector('input[name="sym"]'), fill: step3 },
+    ],
+  };
+})();

@@ -1,0 +1,342 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const fields = require('./lib/fields');
+const { clean, validate, ageOn, parseMrz } = require('./lib/validate');
+const { readWorkbook, writeTemplate } = require('./lib/excel');
+const { Bridge } = require('./lib/bridge');
+
+// Lets a test run keep its data away from the real customer file.
+if (process.env.AK_USER_DATA) app.setPath('userData', process.env.AK_USER_DATA);
+
+// Day-first dates everywhere, to match the passports and the two forms.
+app.commandLine.appendSwitch('lang', 'en-GB');
+
+const MAX_TABS = 20;
+const SITE_NAMES = { earrival: 'e-Arrival Card', airsuvidha: 'Air Suvidha' };
+
+let win = null;
+let data = { passengers: [], addresses: [], defaults: {} };
+const bridge = new Bridge();
+let update = { status: app.isPackaged ? 'idle' : 'dev', version: '', percent: 0, message: '' };
+let extNote = '';
+const reloadAsked = new Set();
+
+// ---------- storage (encrypted with the Windows account where available) ----------
+const dataFile = () => path.join(app.getPath('userData'), 'customers.dat');
+
+function load() {
+  try {
+    const buf = fs.readFileSync(dataFile());
+    const text = buf.subarray(0, 4).toString() === 'ENC1' ? safeStorage.decryptString(buf.subarray(4)) : buf.toString('utf8');
+    const parsed = JSON.parse(text);
+    data = { passengers: parsed.passengers || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {} };
+  } catch { /* first run or unreadable file: start empty */ }
+}
+
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const text = JSON.stringify(data);
+    const out = safeStorage.isEncryptionAvailable() ? Buffer.concat([Buffer.from('ENC1'), safeStorage.encryptString(text)]) : Buffer.from(text, 'utf8');
+    fs.mkdirSync(path.dirname(dataFile()), { recursive: true });
+    fs.writeFileSync(dataFile() + '.tmp', out);
+    fs.renameSync(dataFile() + '.tmp', dataFile());
+  }, 150);
+}
+
+// ---------- extension files ----------
+const bundledExtDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '..', 'extension'));
+const extDir = () => path.join(app.getPath('home'), 'Airkingdom Autofill', 'extension');
+const manifestVersion = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).version; } catch { return null; } };
+
+// Chrome loads the extension from a fixed folder. Each app update rewrites that folder,
+// then asks the running extension to reload itself, which is how the extension updates.
+function deployExtension() {
+  const from = bundledExtDir();
+  const to = extDir();
+  if (app.isPackaged && manifestVersion(from) === manifestVersion(to)) return;
+  fs.mkdirSync(to, { recursive: true });
+  fs.cpSync(from, to, { recursive: true, force: true });
+}
+
+// ---------- passengers ----------
+function applyDefaults(p) {
+  const used = [];
+  const addr = data.addresses.find((a) => a.id === data.defaults.addressId);
+  if (addr && fields.ADDRESS_KEYS.every((k) => k === 'stayType' || !p[k])) {
+    for (const k of fields.ADDRESS_KEYS) if (!p[k] && addr[k]) p[k] = addr[k];
+    used.push(`stay address "${addr.name}"`);
+  }
+  const d = data.defaults;
+  let contact = false;
+  if (!p.email && d.email) { p.email = d.email; contact = true; }
+  if (!p.mobile && !p.mobileCode && d.mobile) { p.mobile = d.mobile; p.mobileCode = d.mobileCode || ''; contact = true; }
+  if (!p.emergency && !p.emergencyCode && d.emergency) { p.emergency = d.emergency; p.emergencyCode = d.emergencyCode || ''; contact = true; }
+  if (contact) used.push('default contact details');
+  p.defaultsUsed = used;
+  return p;
+}
+
+function forExtension(p) {
+  const out = { id: p.id };
+  for (const f of fields.FIELDS) out[f.key] = p[f.key] || '';
+  out.age = ageOn(p.dob, p.arrivalDate);
+  out.stayFrom = p.stayFrom || p.arrivalDate || '';
+  out.arrivalAirport = p.arrivalAirport ? `(${p.arrivalAirport})` : '';
+  return out;
+}
+
+function view() {
+  return {
+    passengers: data.passengers.map((p) => ({ ...p, issues: validate(p, data.passengers) })),
+    addresses: data.addresses,
+    defaults: data.defaults,
+    ext: { connected: bridge.connected, version: bridge.extVersion, expected: manifestVersion(bundledExtDir()), note: extNote, error: bridge.error, dir: extDir() },
+    update,
+    appVersion: app.getVersion(),
+  };
+}
+
+function push() {
+  if (win && !win.isDestroyed()) win.webContents.send('state', view());
+}
+
+function changed() {
+  save();
+  push();
+  bridge.send({ type: 'passengers', passengers: data.passengers.map(forExtension) });
+}
+
+const newId = () => crypto.randomBytes(6).toString('hex');
+
+// ---------- bridge ----------
+bridge.on('change', push);
+bridge.on('hello', (version) => {
+  const expected = manifestVersion(bundledExtDir());
+  extNote = '';
+  if (version !== expected) {
+    if (!reloadAsked.has(expected)) {
+      reloadAsked.add(expected);
+      deployExtension();
+      bridge.send({ type: 'reload' });
+      extNote = `Updating the extension to version ${expected}.`;
+    } else {
+      extNote = `Chrome is running extension version ${version}, but this app ships ${expected}. In Chrome, load the extension from the folder shown in Extension setup.`;
+    }
+  }
+  bridge.send({ type: 'welcome', appVersion: app.getVersion() });
+  bridge.send({ type: 'passengers', passengers: data.passengers.map(forExtension) });
+});
+bridge.on('job', (msg) => {
+  const [site, id] = String(msg.jobId || '').split(':');
+  const p = data.passengers.find((x) => x.id === id);
+  if (!p || !SITE_NAMES[site]) return;
+  p.status = p.status || {};
+  const prev = p.status[site] || {};
+  if (msg.status === 'closed') {
+    if (prev.state === 'opened' || prev.state === 'filling') p.status[site] = { state: 'closed', at: Date.now() };
+    else p.status[site] = { ...prev, tabClosed: true };
+  } else {
+    p.status[site] = { state: msg.status, summary: msg.summary || prev.summary || null, error: msg.error || '', at: Date.now() };
+  }
+  save();
+  push();
+});
+
+// ---------- updates ----------
+function setUpdate(patch) { update = { ...update, ...patch }; push(); }
+
+function setupUpdater() {
+  if (!app.isPackaged) return null;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => setUpdate({ status: 'checking', message: '' }));
+  autoUpdater.on('update-available', (info) => setUpdate({ status: 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('update-not-available', () => setUpdate({ status: 'current', checkedAt: Date.now() }));
+  autoUpdater.on('download-progress', (pr) => setUpdate({ status: 'downloading', percent: Math.round(pr.percent) }));
+  autoUpdater.on('update-downloaded', (info) => setUpdate({ status: 'ready', version: info.version }));
+  autoUpdater.on('error', (e) => setUpdate({ status: 'error', message: /GITHUB_OWNER|404|ENOTFOUND|net::/i.test(String(e)) ? 'Could not reach the update server.' : String(e.message || e).split('\n')[0] }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 4 * 60 * 60 * 1000);
+  return { check, install: () => autoUpdater.quitAndInstall(true, true) };
+}
+let updater = null;
+
+// ---------- IPC ----------
+function importRows(result) {
+  const added = [];
+  let replaced = 0;
+  const TITLES = { MR: 'Male', MSTR: 'Male', MASTER: 'Male', MRS: 'Female', MS: 'Female', MISS: 'Female' };
+  for (const { rowNumber, rec } of result.rows) {
+    if (!rec.fullName && (rec._surname || rec._otherName)) {
+      const parts = data.defaults.nameOrder === 'givenFirst' ? [rec._otherName, rec._surname] : [rec._surname, rec._otherName];
+      rec.fullName = parts.filter(Boolean).join(' ');
+    }
+    if (!rec.gender && rec._title) rec.gender = TITLES[String(rec._title).toUpperCase().replace(/[^A-Z]/g, '')] || '';
+    const p = applyDefaults(clean(rec));
+    if (!p.fullName && !p.passportNo) continue;
+    p.sourceRow = rowNumber;
+    const old = p.passportNo ? data.passengers.findIndex((x) => x.passportNo === p.passportNo) : -1;
+    if (old >= 0) { p.id = data.passengers[old].id; data.passengers[old] = p; replaced += 1; }
+    else { p.id = newId(); data.passengers.push(p); }
+    added.push(p.id);
+  }
+  return { count: added.length, replaced, ids: added };
+}
+
+ipcMain.handle('meta', () => ({
+  fields: fields.FIELDS, airports: fields.AIRPORTS, addressKeys: fields.ADDRESS_KEYS, contactKeys: fields.CONTACT_DEFAULT_KEYS, siteNames: SITE_NAMES, maxTabs: MAX_TABS,
+}));
+ipcMain.handle('state', () => view());
+
+ipcMain.handle('import', async (_e, filePath) => {
+  let file = filePath;
+  if (!file) {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose the customer sheet', filters: [{ name: 'Excel or CSV', extensions: ['xlsx', 'xlsm', 'csv'] }], properties: ['openFile'] });
+    if (r.canceled) return null;
+    [file] = r.filePaths;
+  }
+  if (!/\.(xlsx|xlsm|csv)$/i.test(file)) return { error: 'Drop an Excel file (.xlsx) or a CSV file. Old .xls files need to be saved as .xlsx first.' };
+  try {
+    const result = await readWorkbook(file);
+    const res = importRows(result);
+    changed();
+    return { ...res, file: path.basename(file), sheet: result.sheet, unknown: result.unknown, missing: result.missing };
+  } catch (e) {
+    return { error: /zip|central directory|corrupt/i.test(String(e.message)) ? 'This file could not be read as an Excel workbook. If it is open in Excel, save and close it first.' : e.message };
+  }
+});
+
+ipcMain.handle('template', async () => {
+  const r = await dialog.showSaveDialog(win, { title: 'Save the customer sheet template', defaultPath: path.join(app.getPath('documents'), 'Airkingdom customer sheet.xlsx'), filters: [{ name: 'Excel', extensions: ['xlsx'] }] });
+  if (r.canceled) return null;
+  try { await writeTemplate(r.filePath); } catch (e) { return { error: e.code === 'EBUSY' ? 'That file is open in Excel. Close it and try again.' : e.message }; }
+  shell.showItemInFolder(r.filePath);
+  return { file: r.filePath };
+});
+
+ipcMain.handle('savePassenger', (_e, raw) => {
+  const p = clean(raw);
+  const i = data.passengers.findIndex((x) => x.id === raw.id);
+  if (i >= 0) {
+    const old = data.passengers[i];
+    const same = fields.FIELDS.every((f) => old[f.key] === p[f.key]);
+    data.passengers[i] = { ...p, id: old.id, sourceRow: old.sourceRow, done: old.done, status: same ? old.status : {}, defaultsUsed: [] };
+  } else {
+    data.passengers.push({ ...applyDefaults(p), id: newId() });
+  }
+  changed();
+  return true;
+});
+
+ipcMain.handle('remove', (_e, ids) => { data.passengers = data.passengers.filter((p) => !ids.includes(p.id)); changed(); return true; });
+ipcMain.handle('setDone', (_e, ids, done) => { for (const p of data.passengers) if (ids.includes(p.id)) p.done = !!done; changed(); return true; });
+
+// Sets the same trip, stay and contact details on many passengers at once.
+// Only the fields that were filled in are applied; passport details are never touched.
+ipcMain.handle('applyFields', (_e, ids, values) => {
+  const c = clean(values);
+  const keys = fields.FIELDS.filter((f) => f.group !== 'Passport' && (c[f.key] || c._bad[f.key])).map((f) => f.key);
+  if (!keys.length) return 0;
+  let n = 0;
+  for (const p of data.passengers) {
+    if (!ids.includes(p.id)) continue;
+    p._bad = p._bad || {};
+    for (const k of keys) {
+      p[k] = c[k];
+      if (c._bad[k]) p._bad[k] = c._bad[k]; else delete p._bad[k];
+    }
+    p.status = {};
+    p.defaultsUsed = [];
+    n += 1;
+  }
+  changed();
+  return n;
+});
+
+ipcMain.handle('saveSettings', (_e, s) => {
+  const cleanAddr = (a) => {
+    const c = clean(a);
+    const out = { id: a.id || newId(), name: String(a.name || '').trim() || c.addrLine1 || 'Address' };
+    for (const k of fields.ADDRESS_KEYS) out[k] = c[k];
+    return out;
+  };
+  data.addresses = (s.addresses || []).map(cleanAddr);
+  const c = clean(s.defaults || {});
+  data.defaults = { addressId: data.addresses.some((a) => a.id === s.defaults.addressId) ? s.defaults.addressId : '' };
+  for (const k of fields.CONTACT_DEFAULT_KEYS) data.defaults[k] = c[k];
+  data.defaults.nameOrder = s.defaults.nameOrder === 'givenFirst' ? 'givenFirst' : 'surnameFirst';
+  changed();
+  return true;
+});
+
+ipcMain.handle('run', (_e, { ids, sites }) => {
+  if (!bridge.connected) return { error: 'The Chrome extension is not connected. Open Chrome, or see Extension setup.' };
+  const jobs = [];
+  const blocked = [];
+  for (const id of ids) {
+    const p = data.passengers.find((x) => x.id === id);
+    if (!p) continue;
+    const issues = validate(p, data.passengers).filter((i) => i.level === 'error');
+    for (const site of sites) {
+      if (!SITE_NAMES[site]) continue;
+      if (issues.some((i) => i.site === 'both' || i.site === site)) { blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`); continue; }
+      jobs.push({ jobId: `${site}:${p.id}`, site, passenger: forExtension(p) });
+    }
+  }
+  if (!jobs.length) return { error: blocked.length ? 'Every selected passenger has errors to fix first. Open a row to see them.' : 'Nothing selected.' };
+  if (jobs.length > MAX_TABS) return { error: `That would open ${jobs.length} tabs. Select fewer passengers so it stays at ${MAX_TABS} tabs or less per run.` };
+  for (const j of jobs) {
+    const p = data.passengers.find((x) => x.id === j.passenger.id);
+    p.status = p.status || {};
+    p.status[j.site] = { state: 'queued', at: Date.now() };
+  }
+  bridge.send({ type: 'run', jobs });
+  save();
+  push();
+  return { opened: jobs.length, blocked };
+});
+
+ipcMain.handle('mrz', (_e, text) => parseMrz(text));
+ipcMain.handle('openExtFolder', () => { deployExtension(); shell.openPath(extDir()); return extDir(); });
+ipcMain.handle('copy', (_e, text) => { clipboard.writeText(String(text)); return true; });
+ipcMain.handle('checkUpdate', () => {
+  if (!updater) { setUpdate({ status: 'dev', message: 'Updates work in the installed app, not in the development copy.' }); return false; }
+  updater.check();
+  return true;
+});
+ipcMain.handle('installUpdate', () => { if (updater && update.status === 'ready') updater.install(); return true; });
+
+// ---------- window ----------
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 800, minWidth: 980, minHeight: 620,
+    backgroundColor: '#f3f5f8', show: false, title: 'Airkingdom Autofill',
+    icon: path.join(__dirname, 'build', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    load();
+    try { deployExtension(); } catch (e) { extNote = `Could not write the extension folder: ${e.message}`; }
+    bridge.start();
+    createWindow();
+    updater = setupUpdater();
+  });
+  app.on('window-all-closed', () => { bridge.stop(); app.quit(); });
+}

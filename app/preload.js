@@ -1,0 +1,23 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);
+
+contextBridge.exposeInMainWorld('api', {
+  meta: call('meta'),
+  state: call('state'),
+  importFile: call('import'),
+  template: call('template'),
+  savePassenger: call('savePassenger'),
+  remove: call('remove'),
+  setDone: call('setDone'),
+  applyFields: call('applyFields'),
+  saveSettings: call('saveSettings'),
+  run: call('run'),
+  mrz: call('mrz'),
+  openExtFolder: call('openExtFolder'),
+  copy: call('copy'),
+  checkUpdate: call('checkUpdate'),
+  installUpdate: call('installUpdate'),
+  pathOf: (file) => webUtils.getPathForFile(file),
+  onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
+});
