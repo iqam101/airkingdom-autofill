@@ -1,7 +1,7 @@
 {
   "name": "airkingdom-autofill",
   "productName": "Airkingdom Autofill",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Fills the India e-Arrival Card and Air Suvidha forms from a customer sheet.",
   "author": "Airkingdom",
   "private": true,
@@ -39,6 +39,8 @@
       "forms/bar.css",
       "forms/bar.js",
       "forms/bar-preload.js",
+      "forms/logo.svg",
+      "build/icon.png",
       "package.json",
       "!node_modules/**"
     ],

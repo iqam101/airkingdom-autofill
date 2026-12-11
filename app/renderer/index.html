@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand"><span class="mark">AK</span><span>Airkingdom Autofill</span></div>
+    <div class="brand"><img class="logo" src="logo.svg" alt="" width="30" height="30"><span>Airkingdom Autofill</span></div>
     <div class="top-right">
       <button class="ghost light" id="formsBtn" hidden>Show forms</button>
       <button class="ghost light" id="updateBtn">Check for updates</button>
@@ -20,12 +20,13 @@
 
   <div class="toolbar">
     <button class="primary" id="importBtn">Import Excel sheet</button>
-    <button id="addBtn">Add passenger</button>
+    <button id="newListBtn">New empty list</button>
+    <button id="addBtn" hidden>Add passenger</button>
     <button id="templateBtn">Download template</button>
     <button id="settingsBtn">Settings</button>
     <span class="spacer"></span>
     <label class="check"><input type="checkbox" id="hideDone"> Hide done</label>
-    <input type="search" id="search" placeholder="Search name or passport" aria-label="Search">
+    <input type="search" id="search" placeholder="Search lists, names or passports" aria-label="Search">
   </div>
 
   <main id="main">
@@ -35,6 +36,17 @@
       <p>Or click here to choose the file. One row per passenger. The sheet can hold just the passport details, or flights, addresses and contacts as well. Anything the forms still need is asked for afterwards, once for everyone.</p>
     </div>
     <div class="dropstrip" id="dropstrip" role="button" tabindex="0" hidden>Drop another Excel sheet here, or click to choose a file</div>
+    <div class="cards-wrap" id="cardsWrap" hidden>
+      <h2 class="cards-title">Customer lists</h2>
+      <div class="cards" id="cards"></div>
+    </div>
+    <div class="list-head" id="listHead" hidden>
+      <button id="backBtn" title="Back to all lists">All lists</button>
+      <div class="list-title"><h2 id="listName"></h2><span class="muted" id="listMeta"></span></div>
+      <span class="spacer"></span>
+      <button id="renameBtn">Rename</button>
+      <button id="deleteListBtn" class="danger">Delete list</button>
+    </div>
     <div class="table-wrap" id="tableWrap" hidden>
       <table id="table">
         <thead>
@@ -63,7 +75,7 @@
     <div class="dropveil" id="dropveil" hidden><div>Drop to import</div></div>
   </main>
 
-  <footer class="bar">
+  <footer class="bar" id="footBar" hidden>
     <span id="selCount">No passengers selected</span>
     <span class="spacer"></span>
     <button id="needsBtn" disabled title="Fill in what the sheet left empty, once for every selected passenger">Details needed</button>

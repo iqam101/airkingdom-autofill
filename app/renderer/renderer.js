@@ -29,11 +29,14 @@ function openDialog(title, bodyHtml, footHtml) {
 }
 $('dialogClose').addEventListener('click', () => $('dialog').close());
 
+let current = null;      // id of the list on screen, or null for the cards home
+const inCurrent = () => S.passengers.filter((p) => p.batchId === current);
 const visible = () => {
   const q = $('search').value.trim().toUpperCase();
   const hide = $('hideDone').checked;
-  return S.passengers.filter((p) => (!hide || !p.done) && (!q || `${p.fullName} ${p.passportNo}`.toUpperCase().includes(q)));
+  return inCurrent().filter((p) => (!hide || !p.done) && (!q || `${p.fullName} ${p.passportNo}`.toUpperCase().includes(q)));
 };
+const when = (t) => { const d = new Date(t); return `${d.toLocaleDateString('en-GB')} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
 
 // ---------- table ----------
 function dataCheck(p) {
@@ -60,12 +63,63 @@ function siteStatus(p, site) {
   return html;
 }
 
+// ---------- cards home ----------
+function renderCards() {
+  const q = $('search').value.trim().toUpperCase();
+  const match = (b) => !q || `${b.name} ${b.file}`.toUpperCase().includes(q)
+    || S.passengers.some((p) => p.batchId === b.id && `${p.fullName} ${p.passportNo}`.toUpperCase().includes(q));
+  const list = S.batches.filter(match);
+  const stat = (n, of, label) => `<span class="tag ${of && n === of ? 'ok' : ''}">${label} ${n}/${of}</span>`;
+  $('cards').innerHTML = list.length ? list.map((b) => `
+    <div class="card" role="button" tabindex="0" data-batch="${esc(b.id)}" title="Open this list">
+      <div class="card-top">
+        <span class="card-icon">${b.file ? 'XLS' : 'LIST'}</span>
+        <div class="card-name"><b title="${esc(b.name)}">${esc(b.name)}</b><span>${b.file ? esc(b.file) : 'Added by hand'}</span></div>
+      </div>
+      <div class="card-stats">
+        <span class="tag busy">${plural(b.count, 'passenger')}</span>
+        ${b.errors ? `<span class="tag bad">${b.errors} with errors</span>` : b.review ? `<span class="tag warn">${b.review} to review</span>` : b.count ? '<span class="tag ok">Data ready</span>' : ''}
+        ${b.count ? stat(b.earrival, b.count, 'e-Arrival') + stat(b.airsuvidha, b.count, 'Air Suvidha') + stat(b.done, b.count, 'Done') : ''}
+      </div>
+      <div class="card-foot"><span>Added ${esc(when(b.createdAt))}</span><div class="card-menu"><button data-rename="${esc(b.id)}">Rename</button><button class="danger" data-delete="${esc(b.id)}">Delete</button></div></div>
+    </div>`).join('') : `<p class="muted">No list matches "${esc($('search').value.trim())}".</p>`;
+}
+
+function openList(id) {
+  current = id;
+  selected.clear();
+  $('search').value = '';
+  closeNeeds();
+  render();
+}
+function goHome() {
+  current = null;
+  selected.clear();
+  $('search').value = '';
+  closeNeeds();
+  render();
+}
+
 function renderTable() {
+  if (current && !S.batches.some((b) => b.id === current)) current = null;
+  const any = S.batches.length > 0;
+  $('empty').hidden = any;
+  $('dropstrip').hidden = !any;
+  $('cardsWrap').hidden = !any || !!current;
+  $('listHead').hidden = !current;
+  $('tableWrap').hidden = !current;
+  $('footBar').hidden = !current;
+  $('addBtn').hidden = !current;
+  $('newListBtn').hidden = !!current;
+  $('search').placeholder = current ? 'Search name or passport' : 'Search lists, names or passports';
+  if (!current) { renderCards(); return; }
+  const b = S.batches.find((x) => x.id === current);
+  $('listName').textContent = b.name;
+  $('listMeta').textContent = `${b.file ? `From ${b.file}` : 'Added by hand'}, added ${when(b.createdAt)}, ${plural(b.count, 'passenger')}`;
   const list = visible();
-  $('empty').hidden = S.passengers.length > 0;
-  $('tableWrap').hidden = S.passengers.length === 0;
-  $('dropstrip').hidden = S.passengers.length === 0;
-  $('rows').innerHTML = list.map((p) => `
+  $('rows').innerHTML = !b.count
+    ? '<tr class="none"><td colspan="10" class="muted">No passengers in this list yet. Use Add passenger, or drop a sheet to start a new list.</td></tr>'
+    : list.map((p) => `
     <tr data-id="${p.id}" class="${selected.has(p.id) ? 'sel' : ''} ${p.done ? 'done' : ''}">
       <td class="c-check"><input type="checkbox" data-select ${selected.has(p.id) ? 'checked' : ''} aria-label="Select"></td>
       <td class="name">${esc(p.fullName) || '<span class="muted">No name</span>'}<span class="sub">${esc(p.nationality)}</span></td>
@@ -131,7 +185,7 @@ function render() { renderTop(); renderTable(); }
 
 // ---------- table events ----------
 $('rows').addEventListener('click', async (ev) => {
-  const tr = ev.target.closest('tr');
+  const tr = ev.target.closest('tr[data-id]');
   if (!tr) return;
   const id = tr.dataset.id;
   const p = S.passengers.find((x) => x.id === id);
@@ -153,6 +207,62 @@ $('selectAll').addEventListener('change', (ev) => {
   renderTable();
 });
 $('search').addEventListener('input', renderTable);
+$('cards').addEventListener('click', (ev) => {
+  const r = ev.target.closest('[data-rename]');
+  if (r) { renameList(r.dataset.rename); return; }
+  const d = ev.target.closest('[data-delete]');
+  if (d) { deleteList(d.dataset.delete); return; }
+  const card = ev.target.closest('[data-batch]');
+  if (card) openList(card.dataset.batch);
+});
+$('cards').addEventListener('keydown', (ev) => {
+  const card = ev.target.closest('[data-batch]');
+  if (card && ev.target === card && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); openList(card.dataset.batch); }
+});
+$('backBtn').addEventListener('click', goHome);
+$('renameBtn').addEventListener('click', () => renameList(current));
+$('deleteListBtn').addEventListener('click', () => deleteList(current));
+$('newListBtn').addEventListener('click', async () => {
+  const id = await window.api.newBatch('');
+  S = await window.api.state();
+  openList(id);
+  renameList(id, true);
+});
+
+function renameList(id, isNew) {
+  const b = S.batches.find((x) => x.id === id);
+  if (!b) return;
+  openDialog(isNew ? 'Name the new list' : 'Rename list',
+    `<div class="field"><label for="listNameInput">List name</label><input type="text" id="listNameInput" maxlength="80" value="${esc(b.name)}" spellcheck="false">
+     ${b.file ? `<span class="hint">Imported from ${esc(b.file)} on ${esc(when(b.createdAt))}. The Excel file keeps its own name.</span>` : ''}</div>`,
+    '<span class="spacer"></span><button id="nameCancel">Cancel</button><button class="primary" id="nameSave">Save</button>');
+  const input = $('listNameInput');
+  input.focus();
+  input.select();
+  const saveName = async () => {
+    if (!input.value.trim()) { toast('Give the list a name.', true); return; }
+    await window.api.renameBatch(id, input.value);
+    $('dialog').close();
+  };
+  input.onkeydown = (e) => { if (e.key === 'Enter') saveName(); };
+  $('nameCancel').onclick = () => $('dialog').close();
+  $('nameSave').onclick = saveName;
+}
+
+function deleteList(id) {
+  const b = S.batches.find((x) => x.id === id);
+  if (!b) return;
+  openDialog(`Delete "${b.name}"?`,
+    `<p>The list and its ${plural(b.count, 'passenger')} are removed from this app. This cannot be undone.</p><p class="muted">The Excel file on your computer is not changed, so it can be imported again.</p>`,
+    '<span class="spacer"></span><button id="delNo">Cancel</button><button class="primary danger-fill" id="delYes">Delete list</button>');
+  $('delNo').onclick = () => $('dialog').close();
+  $('delYes').onclick = async () => {
+    await window.api.deleteBatch(id);
+    $('dialog').close();
+    if (current === id) goHome();
+    toast(`Deleted "${b.name}".`);
+  };
+}
 $('hideDone').addEventListener('change', renderTable);
 $('siteEarrival').addEventListener('change', renderBar);
 $('siteAirsuvidha').addEventListener('change', renderBar);
@@ -174,6 +284,11 @@ async function importFile(path) {
   const r = await window.api.importFile(path || null);
   if (!r) return;
   if (r.error) { toast(r.error, true); return; }
+  if (r.batchId) {
+    current = r.batchId;
+    $('search').value = '';
+    closeNeeds();
+  }
   selected.clear();
   r.ids.forEach((id) => selected.add(id));
   renderTable();
@@ -194,7 +309,7 @@ for (const id of ['empty', 'dropstrip']) {
   $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importFile(); } });
 }
 $('templateBtn').addEventListener('click', async () => { const r = await window.api.template(); if (r && r.error) toast(r.error, true); });
-$('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [] }));
+$('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [], batchId: current }));
 $('settingsBtn').addEventListener('click', openSettings);
 $('formsBtn').addEventListener('click', () => window.api.showForms());
 $('updateBtn').addEventListener('click', () => {
@@ -380,7 +495,8 @@ $('needsRun').addEventListener('click', async () => {
   if (!$('needsApply').disabled) { const r = await applyNeeds(); if (r.bad.length) return; }
   await runForms(needs.ids);
 });
-$('needsClose').addEventListener('click', () => { needs = null; $('needs').hidden = true; });
+function closeNeeds() { needs = null; $('needs').hidden = true; }
+$('needsClose').addEventListener('click', closeNeeds);
 $('needsBtn').addEventListener('click', () => openNeeds([...selected], selected.size === 1 ? '1 selected passenger' : `${selected.size} selected passengers`));
 for (const id of ['siteEarrival', 'siteAirsuvidha']) $(id).addEventListener('change', () => { if (needs) renderNeeds(needsValues()); });
 
@@ -474,10 +590,12 @@ $('drawerClose').addEventListener('click', closeDrawer);
 $('drawerCancel').addEventListener('click', closeDrawer);
 $('veil').addEventListener('click', closeDrawer);
 $('drawerSave').addEventListener('click', async () => {
-  const raw = { id: editing.id };
+  const raw = { id: editing.id, batchId: editing.batchId };
   for (const f of meta.fields) raw[f.key] = $(`f_${f.key}`).value;
   const id = editing.id;
-  await window.api.savePassenger(raw);
+  const res = await window.api.savePassenger(raw);
+  if (res && res.error) { toast(res.error, true); return; }
+  S = await window.api.state();
   closeDrawer();
   const saved = id ? S.passengers.find((p) => p.id === id) : S.passengers[S.passengers.length - 1];
   const errors = saved ? saved.issues.filter((i) => i.level === 'error').length : 0;
@@ -532,13 +650,30 @@ function openSettings() {
        <span class="hint">Applies to sheets imported from now on.</span></div></div>
      <div class="group"><h3>Checks before filling</h3>
        <label class="check"><input type="checkbox" id="d_strict" ${d.strict ? 'checked' : ''}> Do not open a form while the passenger has missing or invalid details</label>
-       <p class="muted">When this is off, problems are listed in the Data check column for review, the form is still opened, and anything missing is left for you to type on the page.</p></div>`,
+       <p class="muted">When this is off, problems are listed in the Data check column for review, the form is still opened, and anything missing is left for you to type on the page.</p></div>
+     <div class="group"><h3>Customer data</h3>
+       <p class="muted">${plural(S.batches.length, 'list')} with ${plural(S.passengers.length, 'passenger')} are stored on this computer, encrypted with your Windows account. Clearing removes all of them. Saved addresses, presets and these settings are kept. The Excel files are not touched.</p>
+       <button class="danger" id="clearAll" ${S.batches.length ? '' : 'disabled'}>Clear all lists and passengers</button></div>`,
     '<span class="spacer"></span><button id="setCancel">Cancel</button><button class="primary" id="setSave">Save</button>');
   $('addAddr').onclick = () => {
     const cur = readSettings();
     $('addrList').insertAdjacentHTML('beforeend', addressBlock({}, cur.addresses.length, cur.addresses.length === 0));
   };
   $('addrList').onclick = (ev) => { if (ev.target.matches('[data-del]')) ev.target.closest('.addr').remove(); };
+  $('clearAll').onclick = () => {
+    const nl = S.batches.length;
+    const np = S.passengers.length;
+    openDialog('Clear all customer data?',
+      `<p>All ${plural(nl, 'list')} and ${plural(np, 'passenger')} are removed from this app. This cannot be undone.</p><p class="muted">Saved addresses, presets and settings stay. Unsaved changes to the settings are discarded.</p>`,
+      '<span class="spacer"></span><button id="clrNo">Cancel</button><button class="primary danger-fill" id="clrYes">Clear everything</button>');
+    $('clrNo').onclick = () => $('dialog').close();
+    $('clrYes').onclick = async () => {
+      await window.api.clearAll();
+      $('dialog').close();
+      goHome();
+      toast('All lists and passengers have been cleared.');
+    };
+  };
   $('setCancel').onclick = () => $('dialog').close();
   $('setSave').onclick = async () => {
     const cur = readSettings();

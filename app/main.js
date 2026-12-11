@@ -30,7 +30,8 @@ const testPreset = () => ({
     countriesVisited: 'None', ebolaCountries: 'None', exposure: 'No', symptoms: 'None',
   },
 });
-let data = { passengers: [], addresses: [], defaults: {}, presets: [testPreset()], notices: {} };
+// Each imported sheet is a list (shown as a card). Every passenger belongs to one list.
+let data = { passengers: [], batches: [], addresses: [], defaults: {}, presets: [testPreset()], notices: {} };
 let update = { status: app.isPackaged ? 'idle' : 'dev', version: '', percent: 0, message: '' };
 let forms = null;
 
@@ -42,8 +43,16 @@ function load() {
     const buf = fs.readFileSync(dataFile());
     const text = buf.subarray(0, 4).toString() === 'ENC1' ? safeStorage.decryptString(buf.subarray(4)) : buf.toString('utf8');
     const parsed = JSON.parse(text);
-    data = { passengers: parsed.passengers || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {}, presets: parsed.presets || [testPreset()], notices: parsed.notices || {} };
+    data = { passengers: parsed.passengers || [], batches: parsed.batches || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {}, presets: parsed.presets || [testPreset()], notices: parsed.notices || {} };
   } catch { /* first run or unreadable file: start empty */ }
+  // Passengers saved by versions before lists existed go into one list of their own.
+  const loose = data.passengers.filter((p) => !data.batches.some((b) => b.id === p.batchId));
+  if (loose.length) {
+    const b = { id: crypto.randomBytes(6).toString('hex'), name: 'Earlier passengers', file: '', createdAt: Date.now() };
+    data.batches.push(b);
+    for (const p of loose) p.batchId = b.id;
+    save();
+  }
 }
 
 let saveTimer = null;
@@ -103,7 +112,7 @@ function forForm(p) {
 // Unless strict checking is switched on in the settings, problems in the data are shown
 // for review but never stop a form from being opened and filled.
 function issuesFor(p) {
-  const issues = validate(p, data.passengers);
+  const issues = validate(p, data.passengers.filter((x) => x.batchId === p.batchId));
   return data.defaults.strict ? issues : issues.map((i) => ({ ...i, level: 'warning' }));
 }
 
@@ -116,9 +125,27 @@ function presetsView() {
   });
 }
 
+function batchesView(passengers) {
+  return [...data.batches].sort((a, b) => b.createdAt - a.createdAt).map((b) => {
+    const list = passengers.filter((p) => p.batchId === b.id);
+    const filled = (site) => list.filter((p) => p.status && p.status[site] && p.status[site].state === 'filled').length;
+    return {
+      ...b,
+      count: list.length,
+      done: list.filter((p) => p.done).length,
+      errors: list.filter((p) => p.issues.some((i) => i.level === 'error')).length,
+      review: list.filter((p) => p.issues.length).length,
+      earrival: filled('earrival'),
+      airsuvidha: filled('airsuvidha'),
+    };
+  });
+}
+
 function view() {
+  const passengers = data.passengers.map((p) => ({ ...p, issues: issuesFor(p) }));
   return {
-    passengers: data.passengers.map((p) => ({ ...p, issues: issuesFor(p) })),
+    passengers,
+    batches: batchesView(passengers),
     addresses: data.addresses,
     presets: presetsView(),
     defaults: data.defaults,
@@ -179,7 +206,9 @@ function setupUpdater() {
 let updater = null;
 
 // ---------- IPC ----------
-function importRows(result) {
+// Adds the rows to one list. Inside that list a passport number appears once: a repeated
+// passport replaces the earlier row. Other lists are not touched.
+function importRows(result, batchId) {
   const added = [];
   let replaced = 0;
   const TITLES = { MR: 'Male', MSTR: 'Male', MASTER: 'Male', MRS: 'Female', MS: 'Female', MISS: 'Female' };
@@ -192,7 +221,8 @@ function importRows(result) {
     const p = applyDefaults(clean(rec));
     if (!p.fullName && !p.passportNo) continue;
     p.sourceRow = rowNumber;
-    const old = p.passportNo ? data.passengers.findIndex((x) => x.passportNo === p.passportNo) : -1;
+    p.batchId = batchId;
+    const old = p.passportNo ? data.passengers.findIndex((x) => x.batchId === batchId && x.passportNo === p.passportNo) : -1;
     if (old >= 0) { p.id = data.passengers[old].id; data.passengers[old] = p; replaced += 1; }
     else { p.id = newId(); data.passengers.push(p); }
     added.push(p.id);
@@ -215,9 +245,12 @@ ipcMain.handle('import', async (_e, filePath) => {
   if (!/\.(xlsx|xlsm|csv)$/i.test(file)) return { error: 'Drop an Excel file (.xlsx) or a CSV file. Old .xls files need to be saved as .xlsx first.' };
   try {
     const result = await readWorkbook(file);
-    const res = importRows(result);
+    const batch = { id: newId(), name: path.basename(file).replace(/\.(xlsx|xlsm|csv)$/i, ''), file: path.basename(file), createdAt: Date.now() };
+    data.batches.push(batch);
+    const res = importRows(result, batch.id);
+    if (!res.count) data.batches = data.batches.filter((b) => b !== batch);
     changed();
-    return { ...res, file: path.basename(file), sheet: result.sheet, unknown: result.unknown, missing: result.missing };
+    return { ...res, batchId: res.count ? batch.id : null, file: path.basename(file), sheet: result.sheet, unknown: result.unknown, missing: result.missing };
   } catch (e) {
     return { error: /zip|central directory|corrupt/i.test(String(e.message)) ? 'This file could not be read as an Excel workbook. If it is open in Excel, save and close it first.' : e.message };
   }
@@ -237,10 +270,42 @@ ipcMain.handle('savePassenger', (_e, raw) => {
   if (i >= 0) {
     const old = data.passengers[i];
     const same = fields.FIELDS.every((f) => old[f.key] === p[f.key]);
-    data.passengers[i] = { ...p, id: old.id, sourceRow: old.sourceRow, done: old.done, status: same ? old.status : {}, defaultsUsed: [] };
+    data.passengers[i] = { ...p, id: old.id, batchId: old.batchId, sourceRow: old.sourceRow, done: old.done, status: same ? old.status : {}, defaultsUsed: [] };
   } else {
-    data.passengers.push({ ...applyDefaults(p), id: newId() });
+    if (!data.batches.some((b) => b.id === raw.batchId)) return { error: 'Open a list first, then add the passenger to it.' };
+    data.passengers.push({ ...applyDefaults(p), id: newId(), batchId: raw.batchId });
   }
+  changed();
+  return true;
+});
+
+// ---------- lists ----------
+ipcMain.handle('newBatch', (_e, name) => {
+  const d = new Date();
+  const b = { id: newId(), name: String(name || '').trim().slice(0, 80) || `List of ${d.toLocaleDateString('en-GB')}`, file: '', createdAt: Date.now() };
+  data.batches.push(b);
+  changed();
+  return b.id;
+});
+ipcMain.handle('renameBatch', (_e, id, name) => {
+  const b = data.batches.find((x) => x.id === id);
+  const n = String(name || '').trim().slice(0, 80);
+  if (!b || !n) return false;
+  b.name = n;
+  changed();
+  return true;
+});
+// Removes the list and every passenger in it. The Excel file itself is not touched.
+ipcMain.handle('deleteBatch', (_e, id) => {
+  data.batches = data.batches.filter((b) => b.id !== id);
+  data.passengers = data.passengers.filter((p) => p.batchId !== id);
+  changed();
+  return true;
+});
+// Clears every list and passenger. Settings, saved addresses and presets are kept.
+ipcMain.handle('clearAll', () => {
+  data.batches = [];
+  data.passengers = [];
   changed();
   return true;
 });
