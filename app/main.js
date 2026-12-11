@@ -270,6 +270,28 @@ ipcMain.handle('applyFields', (_e, ids, values) => {
   return n;
 });
 
+// Fills in only what is empty. A value that came from the sheet is never replaced.
+ipcMain.handle('fillMissing', (_e, ids, values) => {
+  const c = clean(values);
+  const keys = fields.FIELDS.filter((f) => f.group !== 'Passport' && c[f.key] && !c._bad[f.key]).map((f) => f.key);
+  let passengers = 0;
+  let filled = 0;
+  for (const p of data.passengers) {
+    if (!ids.includes(p.id)) continue;
+    let n = 0;
+    for (const k of keys) {
+      if (String(p[k] || '').trim()) continue;
+      p[k] = c[k];
+      if (p._bad) delete p._bad[k];
+      n += 1;
+    }
+    if (n) { passengers += 1; filled += n; p.status = {}; }
+  }
+  const bad = fields.FIELDS.filter((f) => c._bad[f.key]).map((f) => f.label);
+  if (filled) changed();
+  return { passengers, fields: filled, bad, state: view() };
+});
+
 ipcMain.handle('saveSettings', (_e, s) => {
   const cleanAddr = (a) => {
     const c = clean(a);

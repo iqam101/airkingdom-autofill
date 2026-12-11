@@ -29,10 +29,12 @@
   </div>
 
   <main id="main">
-    <div class="empty" id="empty">
+    <div class="center">
+    <div class="empty" id="empty" role="button" tabindex="0" title="Choose an Excel file">
       <h2>Drop the customer Excel sheet here</h2>
-      <p>Or use Import Excel sheet. One row per passenger. Download the template to see the columns.</p>
+      <p>Or click here to choose the file. One row per passenger. The sheet can hold just the passport details, or flights, addresses and contacts as well. Anything the forms still need is asked for afterwards, once for everyone.</p>
     </div>
+    <div class="dropstrip" id="dropstrip" role="button" tabindex="0" hidden>Drop another Excel sheet here, or click to choose a file</div>
     <div class="table-wrap" id="tableWrap" hidden>
       <table id="table">
         <thead>
@@ -52,13 +54,20 @@
         <tbody id="rows"></tbody>
       </table>
     </div>
+    </div>
+    <aside class="needs" id="needs" hidden aria-label="Details needed">
+      <div class="needs-head"><h2>Details needed</h2><button class="ghost" id="needsClose">Close</button></div>
+      <div class="needs-body" id="needsBody"></div>
+      <div class="needs-foot"><button id="needsApply">Apply</button><span class="spacer"></span><button class="primary" id="needsRun">Apply and open forms</button></div>
+    </aside>
     <div class="dropveil" id="dropveil" hidden><div>Drop to import</div></div>
   </main>
 
   <footer class="bar">
     <span id="selCount">No passengers selected</span>
     <span class="spacer"></span>
-    <button id="tripBtn" disabled>Set trip details</button>
+    <button id="needsBtn" disabled title="Fill in what the sheet left empty, once for every selected passenger">Details needed</button>
+    <button id="tripBtn" disabled title="Set the same details on every selected passenger, replacing what is there">Set trip details</button>
     <button id="deleteBtn" class="danger" disabled>Remove</button>
     <span class="sep"></span>
     <label class="check"><input type="checkbox" id="siteEarrival" checked> e-Arrival Card</label>

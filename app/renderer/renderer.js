@@ -64,6 +64,7 @@ function renderTable() {
   const list = visible();
   $('empty').hidden = S.passengers.length > 0;
   $('tableWrap').hidden = S.passengers.length === 0;
+  $('dropstrip').hidden = S.passengers.length === 0;
   $('rows').innerHTML = list.map((p) => `
     <tr data-id="${p.id}" class="${selected.has(p.id) ? 'sel' : ''} ${p.done ? 'done' : ''}">
       <td class="c-check"><input type="checkbox" data-select ${selected.has(p.id) ? 'checked' : ''} aria-label="Select"></td>
@@ -92,6 +93,7 @@ function renderBar() {
   $('runBtn').disabled = !n || !sites.length;
   $('runBtn').textContent = tabs ? `Open and fill ${plural(tabs, 'tab')}` : 'Open and fill';
   $('tripBtn').disabled = !n;
+  $('needsBtn').disabled = !n;
 }
 
 function renderTop() {
@@ -178,12 +180,19 @@ async function importFile(path) {
   const notes = [];
   if (r.replaced) notes.push(`${plural(r.replaced, 'existing passenger')} updated by passport number.`);
   if (r.unknown.length) notes.push(`<b>Columns ignored:</b> ${esc(r.unknown.join(', '))}.`);
-  if (r.missing.length && r.count) {
-    openTrip(`Imported ${plural(r.count, 'passenger')} from ${r.file}. The sheet has passport details only.${r.replaced ? ` ${plural(r.replaced, 'existing passenger')} updated by passport number.` : ''}`);
-  } else if (notes.length) openDialog(`Imported ${plural(r.count, 'passenger')} from ${r.file}`, notes.map((n) => `<p>${n}</p>`).join(''));
-  else toast(`Imported ${plural(r.count, 'passenger')} from ${r.file}.`);
+  // Whatever the sheet carried is used as it is. If the forms still need more, the side
+  // panel lists it so it can be filled in once for everyone from this sheet.
+  S = await window.api.state();
+  render();
+  const gaps = r.count ? openNeeds(r.ids, `${plural(r.count, 'passenger')} from ${r.file}`) : 0;
+  if (notes.length) openDialog(`Imported ${plural(r.count, 'passenger')} from ${r.file}`, notes.map((n) => `<p>${n}</p>`).join('') + (gaps ? '<p>The details the forms still need are listed on the right.</p>' : ''));
+  else toast(gaps ? `Imported ${plural(r.count, 'passenger')} from ${r.file}. Fill in the details listed on the right.` : `Imported ${plural(r.count, 'passenger')} from ${r.file}. The sheet has every detail the forms need.`);
 }
 $('importBtn').addEventListener('click', () => importFile());
+for (const id of ['empty', 'dropstrip']) {
+  $(id).addEventListener('click', () => importFile());
+  $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importFile(); } });
+}
 $('templateBtn').addEventListener('click', async () => { const r = await window.api.template(); if (r && r.error) toast(r.error, true); });
 $('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [] }));
 $('settingsBtn').addEventListener('click', openSettings);
@@ -272,18 +281,120 @@ function openTrip(intro) {
     toast(n ? `Applied to ${plural(n, 'passenger')}. Check the Data check column.` : 'Nothing was filled in, so nothing changed.');
   };
 }
-$('runBtn').addEventListener('click', async () => {
-  const sites = [];
-  if ($('siteEarrival').checked) sites.push('earrival');
-  if ($('siteAirsuvidha').checked) sites.push('airsuvidha');
+const chosenSites = () => ['earrival', 'airsuvidha'].filter((s) => $(s === 'earrival' ? 'siteEarrival' : 'siteAirsuvidha').checked);
+
+// ---------- details needed side panel ----------
+// Lists only the details the forms need that are still empty for some of the passengers,
+// and fills them in for those passengers alone. Values that came from the sheet are kept.
+let needs = null; // { ids, intro }
+
+function needFields(ids) {
+  const sites = chosenSites();
+  const people = S.passengers.filter((p) => ids.includes(p.id));
+  return meta.fields
+    .filter((f) => f.group !== 'Passport' && (f.required || f.declaration) && (f.site === 'both' || sites.includes(f.site)))
+    .map((f) => ({ f, missing: people.filter((p) => !String(p[f.key] || '').trim()).length }))
+    .filter((x) => x.missing > 0);
+}
+
+// Opens the panel for these passengers. Returns how many required details are missing.
+function openNeeds(ids, intro) {
+  needs = { ids: [...ids], intro };
+  renderNeeds({});
+  const list = needFields(needs.ids);
+  const required = list.filter((x) => x.f.required).length;
+  $('needs').hidden = false;
+  return required;
+}
+
+function needsValues() {
+  const v = {};
+  for (const el of $('needsBody').querySelectorAll('[id^="n_"]')) if (el.id !== 'n_preset' && el.id !== 'n_addr') v[el.id.slice(2)] = el.value;
+  return v;
+}
+
+function renderNeeds(keep) {
+  if (!needs) return;
+  const ids = needs.ids.filter((id) => S.passengers.some((p) => p.id === id));
+  needs.ids = ids;
+  const list = needFields(ids);
+  const n = ids.length;
+  const sites = chosenSites().map((s) => meta.siteNames[s]).join(' and ') || 'no form chosen';
+  let html = `<p><b>For ${esc(needs.intro || plural(n, 'passenger'))}</b><br><span class="muted">Forms: ${esc(sites)}</span></p>`;
+  if (!n) html += '<p class="muted">These passengers have been removed.</p>';
+  else if (!list.length) {
+    html += `<div class="all-set">Every detail the forms need is filled in for ${n === 1 ? 'this passenger' : `all ${n} passengers`}.</div>`;
+  } else {
+    html += `<p class="muted">Type each detail once and press Apply. It goes only to the passengers who do not have it yet; details already in the sheet are kept. Leave a box empty to answer it on the form instead.</p>`;
+    html += `<div class="box"><b>Presets</b><div class="row"><select id="n_preset"><option value="">${S.presets.length ? 'Fill in from a preset' : 'No presets saved yet'}</option>${S.presets.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></div></div>`;
+    const groups = [...new Set(list.map((x) => x.f.group))];
+    for (const g of groups) {
+      html += `<div class="group"><h3>${esc(g)}</h3>`;
+      if (g === 'Stay in India' && S.addresses.length) {
+        html += `<div class="field" style="margin-bottom:10px"><select id="n_addr"><option value="">Use a saved address</option>${S.addresses.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>`;
+      }
+      if (g === 'Declarations') html += '<p class="muted" style="margin:0 0 8px">Each passenger\'s own answers. Fill these only if you have confirmed the same answer for everyone.</p>';
+      html += '<div class="grid">';
+      for (const { f, missing } of list.filter((x) => x.f.group === g)) {
+        const count = missing === n ? (n === 1 ? 'missing' : `missing for all ${n}`) : `missing for ${missing} of ${n}`;
+        html += `<div class="field"><label for="n_${f.key}">${esc(f.label)} <span class="count">${count}</span></label>${inputFor(f, keep[f.key] || '', 'n_')}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
+      }
+      html += '</div></div>';
+    }
+  }
+  $('needsBody').innerHTML = html;
+  $('needsApply').disabled = !list.length || !n;
+  $('needsRun').disabled = !n || !chosenSites().length;
+  $('needsRun').textContent = list.length ? 'Apply and open forms' : 'Open forms';
+
+  const preset = $('n_preset');
+  if (preset) preset.onchange = () => {
+    const pr = S.presets.find((x) => x.id === preset.value);
+    if (!pr) return;
+    for (const [k, v] of Object.entries(pr.values)) if ($(`n_${k}`) && v) $(`n_${k}`).value = v;
+  };
+  const addr = $('n_addr');
+  if (addr) addr.onchange = () => {
+    const a = S.addresses.find((x) => x.id === addr.value);
+    if (a) for (const k of meta.addressKeys) if ($(`n_${k}`) && a[k]) $(`n_${k}`).value = a[k];
+  };
+}
+
+async function applyNeeds() {
+  const typed = needsValues();
+  const r = await window.api.fillMissing(needs.ids, typed);
+  S = r.state;
+  render();
+  // Keep anything that could not be used, so it can be corrected.
+  const keep = {};
+  for (const f of meta.fields) if (r.bad.includes(f.label)) keep[f.key] = typed[f.key];
+  renderNeeds(keep);
+  if (r.bad.length) toast(`Not applied, please check: ${r.bad.join(', ')}.`, true);
+  return r;
+}
+$('needsApply').addEventListener('click', async () => {
+  const r = await applyNeeds();
+  if (!r.bad.length) toast(r.fields ? `Filled ${plural(r.fields, 'missing detail')} for ${plural(r.passengers, 'passenger')}.` : 'Nothing was typed in, so nothing changed.');
+});
+$('needsRun').addEventListener('click', async () => {
+  if (!$('needsApply').disabled) { const r = await applyNeeds(); if (r.bad.length) return; }
+  await runForms(needs.ids);
+});
+$('needsClose').addEventListener('click', () => { needs = null; $('needs').hidden = true; });
+$('needsBtn').addEventListener('click', () => openNeeds([...selected], selected.size === 1 ? '1 selected passenger' : `${selected.size} selected passengers`));
+for (const id of ['siteEarrival', 'siteAirsuvidha']) $(id).addEventListener('change', () => { if (needs) renderNeeds(needsValues()); });
+
+async function runForms(ids) {
+  const sites = chosenSites();
   $('runBtn').disabled = true;
-  const r = await window.api.run({ ids: [...selected], sites });
+  const r = await window.api.run({ ids, sites });
   renderBar();
   if (r.error) { toast(r.error, true); return; }
   if (r.blocked.length) {
     openDialog(`Opened ${plural(r.opened, 'tab')}`, `<p>Skipped because of errors in the data:</p><ol>${r.blocked.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>`);
   } else toast(`Opening ${plural(r.opened, 'form')} in the forms window. Each one is filled and checked in turn. Details that are missing are left for you on the form. Nothing is submitted.`);
-});
+}
+$('runBtn').addEventListener('click', () => runForms([...selected]));
 
 // ---------- drag and drop ----------
 let dragDepth = 0;

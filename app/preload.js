@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   remove: call('remove'),
   setDone: call('setDone'),
   applyFields: call('applyFields'),
+  fillMissing: call('fillMissing'),
   saveSettings: call('saveSettings'),
   savePreset: call('savePreset'),
   deletePreset: call('deletePreset'),
