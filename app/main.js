@@ -3,7 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const fields = require('./lib/fields');
-const { clean, validate, ageOn, parseMrz } = require('./lib/validate');
+const { clean, tidy, validate, ageOn, parseMrz } = require('./lib/validate');
+const { districtLists } = require('./lib/places');
 const { readWorkbook, writeTemplate } = require('./lib/excel');
 const { Forms, MAX_OPEN } = require('./lib/forms');
 
@@ -103,6 +104,7 @@ function applyDefaults(p) {
 function forForm(p) {
   const out = { id: p.id };
   for (const f of fields.FIELDS) out[f.key] = p[f.key] || '';
+  tidy(out);
   out.age = ageOn(p.dob, p.arrivalDate);
   out.stayFrom = p.stayFrom || p.arrivalDate || '';
   out.arrivalAirport = p.arrivalAirport ? `(${p.arrivalAirport})` : '';
@@ -168,10 +170,35 @@ function changed() {
 const newId = () => crypto.randomBytes(6).toString('hex');
 
 // ---------- form tabs ----------
+// Both forms take a main passenger and up to 4 more on the same form. People travelling
+// together share the arrival date, flight and stay, so those decide who goes together,
+// unless the sheet names the family or group.
+const GROUP_MAX = 5;
+function groupsOf(people) {
+  const keyed = new Map();
+  for (const p of people) {
+    const key = p.group ? `${p.batchId}|g|${String(p.group).trim().toUpperCase()}` : `${p.batchId}|t|${p.arrivalDate}|${p.flightNo}`;
+    if (!keyed.has(key)) keyed.set(key, []);
+    keyed.get(key).push(p);
+  }
+  const out = [];
+  for (const list of keyed.values()) for (let i = 0; i < list.length; i += GROUP_MAX) out.push(list.slice(i, i + GROUP_MAX));
+  return out;
+}
+const jobIds = (jobId) => String(jobId || '').split(':')[1].split('+');
+
 function onFormJob(msg) {
-  const [site, id] = String(msg.jobId || '').split(':');
-  const p = data.passengers.find((x) => x.id === id);
-  if (!p || !SITE_NAMES[site]) return;
+  const site = String(msg.jobId || '').split(':')[0];
+  if (!SITE_NAMES[site]) return;
+  for (const id of jobIds(msg.jobId)) {
+    const p = data.passengers.find((x) => x.id === id);
+    if (p) setJobStatus(p, site, msg);
+  }
+  save();
+  push();
+}
+
+function setJobStatus(p, site, msg) {
   p.status = p.status || {};
   const prev = p.status[site] || {};
   if (msg.status === 'closed') {
@@ -180,8 +207,6 @@ function onFormJob(msg) {
   } else {
     p.status[site] = { state: msg.status, summary: msg.summary || prev.summary || null, error: msg.error || '', at: Date.now() };
   }
-  save();
-  push();
 }
 
 // ---------- updates ----------
@@ -232,6 +257,7 @@ function importRows(result, batchId) {
 
 ipcMain.handle('meta', () => ({
   fields: fields.FIELDS, airports: fields.AIRPORTS, addressKeys: fields.ADDRESS_KEYS, contactKeys: fields.CONTACT_DEFAULT_KEYS, siteNames: SITE_NAMES, maxTabs: MAX_OPEN,
+  districts: districtLists(fields.STATES), groupMax: GROUP_MAX,
 }));
 ipcMain.handle('state', () => view());
 
@@ -327,6 +353,7 @@ ipcMain.handle('applyFields', (_e, ids, values) => {
       p[k] = c[k];
       if (c._bad[k]) p._bad[k] = c._bad[k]; else delete p._bad[k];
     }
+    tidy(p);
     p.status = {};
     p.defaultsUsed = [];
     n += 1;
@@ -350,7 +377,7 @@ ipcMain.handle('fillMissing', (_e, ids, values) => {
       if (p._bad) delete p._bad[k];
       n += 1;
     }
-    if (n) { passengers += 1; filled += n; p.status = {}; }
+    if (n) { passengers += 1; filled += n; p.status = {}; tidy(p); }
   }
   const bad = fields.FIELDS.filter((f) => c._bad[f.key]).map((f) => f.label);
   if (filled) changed();
@@ -389,38 +416,36 @@ ipcMain.handle('savePreset', (_e, name, values) => {
 });
 ipcMain.handle('deletePreset', (_e, id) => { data.presets = data.presets.filter((p) => p.id !== id); save(); push(); return true; });
 
-ipcMain.handle('run', (_e, { ids, sites }) => {
+ipcMain.handle('run', (_e, { ids, sites, together }) => {
   const jobs = [];
   const blocked = [];
-  for (const id of ids) {
-    const p = data.passengers.find((x) => x.id === id);
-    if (!p) continue;
-    const issues = issuesFor(p).filter((i) => i.level === 'error');
-    for (const site of sites) {
-      if (!SITE_NAMES[site]) continue;
-      if (issues.some((i) => i.site === 'both' || i.site === site)) { blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`); continue; }
-      jobs.push({ jobId: `${site}:${p.id}`, site, passenger: forForm(p) });
+  // In the order of the list, not the order they were ticked.
+  const people = data.passengers.filter((p) => ids.includes(p.id));
+  for (const site of sites) {
+    if (!SITE_NAMES[site]) continue;
+    const ready = people.filter((p) => {
+      const stop = issuesFor(p).some((i) => i.level === 'error' && (i.site === 'both' || i.site === site));
+      if (stop) blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`);
+      return !stop;
+    });
+    for (const g of together ? groupsOf(ready) : ready.map((p) => [p])) {
+      const [main, ...rest] = g;
+      jobs.push({ jobId: `${site}:${g.map((p) => p.id).join('+')}`, site, passenger: { ...forForm(main), members: rest.map(forForm) } });
     }
   }
   if (!jobs.length) return { error: blocked.length ? 'Every selected passenger has errors to fix first. Open a row to see them.' : 'Nothing selected.' };
   if (jobs.length > MAX_OPEN) return { error: `That would open ${jobs.length} forms. Select fewer passengers so it stays at ${MAX_OPEN} forms or less at a time.` };
-  for (const j of jobs) {
-    const p = data.passengers.find((x) => x.id === j.passenger.id);
-    p.status = p.status || {};
-    p.status[j.site] = { state: 'queued', at: Date.now() };
-  }
+  const each = (fn) => { for (const j of jobs) for (const id of jobIds(j.jobId)) { const p = data.passengers.find((x) => x.id === id); if (p) fn(p, j.site); } };
+  each((p, site) => { p.status = p.status || {}; p.status[site] = { state: 'queued', at: Date.now() }; });
   const r = forms.open(jobs);
   if (r.error) {
-    for (const j of jobs) {
-      const p = data.passengers.find((x) => x.id === j.passenger.id);
-      if (p.status[j.site] && p.status[j.site].state === 'queued') delete p.status[j.site];
-    }
+    each((p, site) => { if (p.status[site] && p.status[site].state === 'queued') delete p.status[site]; });
     push();
     return { error: r.error };
   }
   save();
   push();
-  return { opened: jobs.length, blocked };
+  return { opened: jobs.length, people: new Set(jobs.flatMap((j) => jobIds(j.jobId))).size, blocked };
 });
 ipcMain.handle('showForms', () => forms.show());
 ipcMain.handle('dismissNotice', (_e, key) => { data.notices[key] = false; save(); push(); return true; });

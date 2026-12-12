@@ -1,5 +1,32 @@
 // Cleans raw values into one canonical shape and checks a passenger before any form is opened.
 const { FIELDS, AIRPORTS, STATES } = require('./fields');
+const { matchDistrict, districtsOf } = require('./places');
+
+// International dialling codes, used to split "+94 77 123 4567" into code and number.
+const CALLING_CODES = new Set(('1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98 '
+  + '211 212 213 216 218 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 248 249 250 251 252 253 254 255 256 257 258 260 261 262 263 264 265 266 267 268 269 '
+  + '290 291 297 298 299 350 351 352 353 354 355 356 357 358 359 370 371 372 373 374 375 376 377 378 380 381 382 383 385 386 387 389 420 421 423 '
+  + '500 501 502 503 504 505 506 507 508 509 590 591 592 593 594 595 596 597 598 599 670 672 673 674 675 676 677 678 679 680 681 682 683 685 686 687 688 689 690 691 692 '
+  + '850 852 853 855 856 880 886 960 961 962 963 964 965 966 967 968 970 971 972 973 974 975 976 977 992 993 994 995 996 998').split(' '));
+
+// A phone number typed with its country code, or with the local leading 0, is split so the
+// code goes in the code box and the number alone in the number box.
+function splitPhone(codeRaw, numRaw) {
+  let code = String(codeRaw ?? '').replace(/\D/g, '');
+  const raw = String(numRaw ?? '').trim();
+  let num = raw.replace(/\D/g, '');
+  if (!num) return { code, num };
+  const intl = /^\+/.test(raw) ? num : /^00/.test(num) ? num.slice(2) : '';
+  if (intl) {
+    const found = [3, 2, 1].map((n) => intl.slice(0, n)).find((c) => CALLING_CODES.has(c));
+    if (code && intl.startsWith(code)) num = intl.slice(code.length);
+    else if (!code && found) { code = found; num = intl.slice(found.length); }
+  } else if (code && num.startsWith(code) && num.length - code.length >= 9) {
+    num = num.slice(code.length);
+  }
+  if (code && code !== '39' && /^0\d{6,}$/.test(num)) num = num.slice(1);
+  return { code, num };
+}
 
 const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -104,7 +131,25 @@ function clean(raw) {
     out[f.key] = val;
     if (r.bad) out._bad[f.key] = r.bad;
   }
-  return out;
+  for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
+    const s = splitPhone(raw[c], raw[n]);
+    out[c] = s.code;
+    out[n] = s.num;
+  }
+  return tidy(out);
+}
+
+// Settles values that depend on each other once a record is complete: the phone code and
+// number, and the district for the state. Safe to run again on stored passengers.
+function tidy(p) {
+  for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
+    if (!p[n]) continue;
+    const s = splitPhone(p[c], p[n]);
+    p[c] = s.code;
+    p[n] = s.num;
+  }
+  if (p.addrState && p.addrDistrict) p.addrDistrict = matchDistrict(p.addrState, p.addrDistrict) || p.addrDistrict;
+  return p;
 }
 
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -167,6 +212,9 @@ function validate(p, all = []) {
   if (p.mobileCode === '91' && p.mobile && !/^[6-9]\d{9}$/.test(p.mobile)) add('mobile', 'error', 'Indian mobile numbers have 10 digits and start with 6, 7, 8 or 9');
   if (p.emergency && !/^\d{6,15}$/.test(p.emergency)) add('emergency', 'error', 'Emergency number should be 6 to 15 digits');
   if (p.emergency && !p.emergencyCode) add('emergencyCode', 'error', 'Emergency number needs a country code');
+  if (p.addrState && p.addrDistrict && districtsOf(p.addrState).length && !matchDistrict(p.addrState, p.addrDistrict)) {
+    add('addrDistrict', 'warning', `"${p.addrDistrict}" is not a district of ${p.addrState} on the forms. Choose one from the list, for example the district the town is in`);
+  }
   if (p.addrPin && !/^[1-9]\d{5}$/.test(p.addrPin)) add('addrPin', 'error', 'Indian PIN codes have 6 digits');
   if (p.homeAddress && p.homeAddress.length < 10) add('homeAddress', 'error', 'Home address is too short. Air Suvidha needs at least 10 characters');
   if (p.seat && p.seat.length > 4) add('seat', 'error', 'Seat number is at most 4 characters');
@@ -201,4 +249,4 @@ function parseMrz(text) {
   };
 }
 
-module.exports = { clean, validate, ageOn, parseMrz, norm, toDate, toTime, toAirport, todayIso };
+module.exports = { clean, tidy, splitPhone, validate, ageOn, parseMrz, norm, toDate, toTime, toAirport, todayIso };

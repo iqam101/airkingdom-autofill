@@ -353,7 +353,8 @@ class Forms extends EventEmitter {
           siteKey: t.job ? t.job.site : '',
           reviewed: !!t.reviewed,
           site: t.job ? SITES[t.job.site].name : '',
-          passenger: t.job ? (t.job.passenger.fullName || t.job.passenger.passportNo || 'Passenger') : '',
+          passenger: t.job ? (t.job.passenger.fullName || t.job.passenger.passportNo || 'Passenger')
+            + ((t.job.passenger.members || []).length ? ` +${t.job.passenger.members.length}` : '') : '',
           title: wc.getTitle() || wc.getURL(),
           state: t.state,
           error: t.error,

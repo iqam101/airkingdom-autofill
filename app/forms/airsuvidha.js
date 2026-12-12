@@ -81,11 +81,51 @@
     return ok;
   }
 
+  const EBOLA = ['NONE', 'DR CONGO DRC', 'UGANDA', 'SOUTH SUDAN', 'KENYA'];
+  const ebolaBoxes = (root) => [...root.querySelectorAll('input[type=checkbox]')]
+    .map((b) => ({ b, n: firstLine(labelOf(b)) }))
+    .filter((x) => EBOLA.includes(x.n));
+
+  // The block of one family member: the nearest container around its name box that
+  // also holds that member's own Ebola boxes.
+  const memberBlock = (n) => {
+    let el = byId(`cx${n}n`);
+    while (el && el !== document.body && !ebolaBoxes(el).length) el = el.parentElement;
+    return el && el !== document.body ? el : null;
+  };
+  const inMember = (box) => { for (let n = 1; n <= 4; n++) { const b = byId(`cx${n}n`) && memberBlock(n); if (b && b.contains(box)) return true; } return false; };
+
+  // Family application: up to 4 people besides the main passenger.
+  async function familyMembers(run, list) {
+    for (let i = 0; i < Math.min(list.length, 4); i++) {
+      const m = list[i];
+      const n = i + 1;
+      const label = `Family member ${n}`;
+      if (!byId(`cx${n}n`)) {
+        const add = byId('btn-add-copax');
+        if (add && !add.disabled) { add.click(); await waitFor(() => byId(`cx${n}n`), 3000); }
+      }
+      if (!byId(`cx${n}n`)) { run.add(`${label}: ${m.fullName}`, m.passportNo, 'missing', 'The form did not add another family member. Add this person by hand.'); continue; }
+      await run.text(`${label}: full name`, byId(`cx${n}n`), m.fullName, { required: true });
+      await run.text(`${label}: passport number`, byId(`cx${n}p`), m.passportNo, { required: true });
+      await run.select(`${label}: nationality`, byId(`cx${n}nat`), m.nationality, { required: true, waitOptions: 8000 });
+      const sex = { M: 'Male', F: 'Female', O: 'Other' }[String(m.gender || '').trim().toUpperCase()[0]] || m.gender;
+      await run.select(`${label}: gender`, byId(`cx${n}sex`), sex, { required: true });
+      await run.text(`${label}: age`, byId(`cx${n}age`), m.age, { required: true });
+      await run.text(`${label}: seat`, byId(`cx${n}seat`), m.seat);
+      const block = memberBlock(n);
+      const elabel = `${label}: Ebola countries`;
+      if (blank(m.ebolaCountries)) run.manual(elabel, 'No answer in the sheet. Select the countries or "None".');
+      else if (!block) run.add(elabel, m.ebolaCountries, 'missing', 'Options not found on the page');
+      else if (isNone(m.ebolaCountries)) await run.radio(elabel, ebolaBoxes(block).find((x) => x.n === 'NONE').b, 'None');
+      else run.manual(elabel, `Sheet says "${m.ebolaCountries}". Select the countries and enter the visit dates by hand.`);
+    }
+    if (list.length > 4) run.add('More family members', `${list.length - 4} more`, 'mismatch', 'The form takes 4 family members. Fill a separate form for the rest.');
+  }
+
   async function ebola(run, value) {
     const label = 'Ebola-affected countries (last 21 days)';
-    const find = () => [...document.querySelectorAll('main input[type=checkbox]')]
-      .map((b) => ({ b, n: firstLine(labelOf(b)) }))
-      .filter((x) => ['NONE', 'DR CONGO DRC', 'UGANDA', 'SOUTH SUDAN', 'KENYA'].includes(x.n));
+    const find = () => ebolaBoxes(document.querySelector('main') || document).filter((x) => !inMember(x.b));
     const boxes = blank(value) ? find() : (await waitFor(() => { const f = find(); return f.length ? f : null; }, 8000)) || [];
     if (blank(value)) { run.manual(label, 'No answer in the sheet. Select the countries or "None".'); return; }
     if (!boxes.length) { run.add(label, value, 'missing', 'Options not found on the page'); return; }
@@ -116,7 +156,9 @@
 
     // The site fetches its country lists after the page appears; wait for them.
     await waitFor(() => byId('f-nat') && AK.realOptions(byId('f-nat')).length > 1, 15000);
-    await run.radio('Travelling as', byId('travel-mode-individual'), 'Individual');
+    const family = (p.members || []).length > 0;
+    if (family) await run.radio('Travelling as', byId('travel-mode-family'), 'Family');
+    else await run.radio('Travelling as', byId('travel-mode-individual'), 'Individual');
     await run.text('Full name', byId('f-name'), p.fullName, { required: true });
     const sex = { M: 'Male', F: 'Female', O: 'Other' }[String(p.gender || '').trim().toUpperCase()[0]] || p.gender;
     await run.select('Gender', byId('f-sex'), sex, { required: true });
@@ -124,6 +166,7 @@
     await run.select('Nationality', byId('f-nat'), p.nationality, { required: true, waitOptions: 8000 });
     await run.text('Passport number', byId('f-pass'), p.passportNo, { required: true });
     await ebola(run, p.ebolaCountries);
+    if (family) await familyMembers(run, p.members);
 
     if (blank(p.journey) || /direct/i.test(p.journey)) {
       await run.radio('Journey to India', byId('journey-direct-india'), 'Direct to India');
@@ -244,6 +287,9 @@
     if (blank(p.symptoms)) run.manual(symptomLabel, 'No answer in the sheet.');
     else if (isNone(p.symptoms)) await run.radio(symptomLabel, block.querySelector('input[name="sym"][value="none"]'), 'None');
     else run.manual(symptomLabel, `Sheet says "${p.symptoms}". Select the symptoms by hand.`);
+    if ((p.members || []).length) {
+      run.manual('Family members\' health answers', `This page was answered for ${p.fullName}. If it asks the same questions for each family member, answer those by hand.`);
+    }
   }
 
   // The "Continue to ..." button that moves to the next page of the form. The final

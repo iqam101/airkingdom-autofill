@@ -73,7 +73,12 @@
     await run.text('Passport number', f.passport, p.passportNo, { required: true });
     await run.select('Purpose', f.purpose, p.purpose, { required: true });
     await run.text('Date of arrival', f.date, dmy(p.arrivalDate, '/'), { required: true });
-    document.body.click(); // closes the calendar if it opened
+    // Close the calendar that opens on the date box, so it does not cover the form.
+    if (f.date) {
+      f.date.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+      f.date.blur();
+    }
+    document.body.click();
     await fillCountries(run, f, p.countriesVisited);
 
     const address = [p.addrLine1, p.addrLine2, p.addrPin].filter((x) => !blank(x)).join(', ');
@@ -92,7 +97,30 @@
       await run.text('Emergency country code', f.emergencyCode, digits(p.emergencyCode));
       await run.text('Emergency contact number', f.emergency, digits(p.emergency));
     }
+    await members(run, p.members || []);
     run.manual('Captcha and declaration', 'Type the captcha and tick the declaration yourself.');
+  }
+
+  // Up to 4 more people on the same card. The form adds a member row only after the
+  // previous one is complete, so each row is filled before asking for the next.
+  async function members(run, list) {
+    const all = (sel) => [...document.querySelectorAll(sel)];
+    const rows = () => all('input[name="mbrName"]');
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const label = `Member ${i + 2}`;
+      if (rows().length < i + 1) {
+        const add = all('button').find((b) => b.innerText.trim() === 'Add Member');
+        if (add) { add.click(); await waitFor(() => rows().length >= i + 1, 3000); }
+      }
+      if (rows().length < i + 1) {
+        run.add(`${label}: ${m.fullName}`, m.passportNo, 'missing', 'The form did not add another member row. Add this person by hand.');
+        continue;
+      }
+      await run.text(`${label}: full name`, rows()[i], m.fullName, { required: true });
+      await run.text(`${label}: passport number`, all('input[name="mbrPassport"]')[i], m.passportNo, { required: true });
+      await run.select(`${label}: nationality`, all('select[name="mbrNationality"]')[i], m.nationality, { required: true });
+    }
   }
 
   AK.fillers.earrival = {

@@ -122,7 +122,7 @@ function renderTable() {
     : list.map((p) => `
     <tr data-id="${p.id}" class="${selected.has(p.id) ? 'sel' : ''} ${p.done ? 'done' : ''}">
       <td class="c-check"><input type="checkbox" data-select ${selected.has(p.id) ? 'checked' : ''} aria-label="Select"></td>
-      <td class="name">${esc(p.fullName) || '<span class="muted">No name</span>'}<span class="sub">${esc(p.nationality)}</span></td>
+      <td class="name">${esc(p.fullName) || '<span class="muted">No name</span>'}<span class="sub">${esc([p.nationality, p.group ? `Group ${p.group}` : ''].filter(Boolean).join(', '))}</span></td>
       <td>${esc(p.passportNo)}</td>
       <td>${esc(showDate(p.arrivalDate))}<span class="sub">${esc(p.arrivalTime)}${p.arrivalAirport ? ` at ${esc(p.arrivalAirport)}` : ''}</span></td>
       <td>${esc(p.flightNo)}<span class="sub">${esc(p.airline)}</span></td>
@@ -137,12 +137,27 @@ function renderTable() {
   renderBar();
 }
 
+// The same grouping the app uses when it opens the forms (main.js groupsOf), for the counts.
+function formsFor(ids) {
+  const people = S.passengers.filter((p) => ids.includes(p.id));
+  if (!$('together').checked) return people.length;
+  const sizes = new Map();
+  for (const p of people) {
+    const key = p.group ? `${p.batchId}|g|${String(p.group).trim().toUpperCase()}` : `${p.batchId}|t|${p.arrivalDate}|${p.flightNo}`;
+    sizes.set(key, (sizes.get(key) || 0) + 1);
+  }
+  let n = 0;
+  for (const s of sizes.values()) n += Math.ceil(s / meta.groupMax);
+  return n;
+}
+
 function renderBar() {
   for (const id of [...selected]) if (!S.passengers.some((p) => p.id === id)) selected.delete(id);
   const n = selected.size;
   const sites = ['earrival', 'airsuvidha'].filter((s) => $(s === 'earrival' ? 'siteEarrival' : 'siteAirsuvidha').checked);
-  const tabs = n * sites.length;
-  $('selCount').textContent = n ? `${plural(n, 'passenger')} selected` : 'No passengers selected';
+  const forms = n ? formsFor([...selected]) : 0;
+  const tabs = forms * sites.length;
+  $('selCount').textContent = n ? `${plural(n, 'passenger')} selected${forms < n ? `, ${plural(forms, 'form')} each site` : ''}` : 'No passengers selected';
   $('deleteBtn').disabled = !n;
   $('runBtn').disabled = !n || !sites.length;
   $('runBtn').textContent = tabs ? `Open and fill ${plural(tabs, 'tab')}` : 'Open and fill';
@@ -265,6 +280,8 @@ function deleteList(id) {
 }
 $('hideDone').addEventListener('change', renderTable);
 $('siteEarrival').addEventListener('change', renderBar);
+$('together').checked = localStorage.getItem('together') !== 'no';
+$('together').addEventListener('change', () => { localStorage.setItem('together', $('together').checked ? 'yes' : 'no'); renderBar(); });
 $('siteAirsuvidha').addEventListener('change', renderBar);
 
 function showDetails(p, site) {
@@ -284,6 +301,8 @@ async function importFile(path) {
   const r = await window.api.importFile(path || null);
   if (!r) return;
   if (r.error) { toast(r.error, true); return; }
+  // The new list must be known before drawing, or the view would fall back to the cards.
+  S = await window.api.state();
   if (r.batchId) {
     current = r.batchId;
     $('search').value = '';
@@ -503,12 +522,13 @@ for (const id of ['siteEarrival', 'siteAirsuvidha']) $(id).addEventListener('cha
 async function runForms(ids) {
   const sites = chosenSites();
   $('runBtn').disabled = true;
-  const r = await window.api.run({ ids, sites });
+  const r = await window.api.run({ ids, sites, together: $('together').checked });
   renderBar();
   if (r.error) { toast(r.error, true); return; }
+  const who = r.people > r.opened / Math.max(sites.length, 1) ? ` for ${plural(r.people, 'passenger')}` : '';
   if (r.blocked.length) {
-    openDialog(`Opened ${plural(r.opened, 'tab')}`, `<p>Skipped because of errors in the data:</p><ol>${r.blocked.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>`);
-  } else toast(`Opening ${plural(r.opened, 'form')} in the forms window. Each one is filled and checked in turn. Details that are missing are left for you on the form. Nothing is submitted.`);
+    openDialog(`Opened ${plural(r.opened, 'tab')}${who}`, `<p>Skipped because of errors in the data:</p><ol>${r.blocked.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>`);
+  } else toast(`Opening ${plural(r.opened, 'form')}${who} in the forms window. Each one is filled and checked in turn. Details that are missing are left for you on the form. Nothing is submitted.`);
 }
 $('runBtn').addEventListener('click', () => runForms([...selected]));
 
@@ -524,6 +544,24 @@ window.addEventListener('drop', async (e) => {
   for (const f of e.dataTransfer.files) await importFile(window.api.pathOf(f));
 });
 
+// District boxes offer the districts of the state chosen next to them, as the forms list
+// them. With no state on screen, the states of the passengers concerned are used.
+function fillDistrictLists() {
+  for (const dl of document.querySelectorAll('datalist[id$="addrDistrict_list"]')) {
+    const prefix = dl.id.slice(0, -'addrDistrict_list'.length);
+    const stateBox = $(`${prefix}addrState`);
+    let states = stateBox && stateBox.value ? [stateBox.value] : [];
+    if (!states.length) {
+      const ids = prefix === 'n_' && needs ? needs.ids : prefix === 'f_' && editing ? [editing.id] : [...selected];
+      states = [...new Set(S.passengers.filter((p) => ids.includes(p.id) && p.addrState).map((p) => p.addrState))];
+    }
+    const names = [...new Set(states.flatMap((s) => meta.districts[s] || []))];
+    dl.innerHTML = names.map((d) => `<option value="${esc(d)}">`).join('');
+  }
+}
+document.addEventListener('change', (e) => { if (e.target.id && e.target.id.endsWith('addrState')) fillDistrictLists(); });
+document.addEventListener('focusin', (e) => { if (e.target.id && e.target.id.endsWith('addrDistrict')) fillDistrictLists(); });
+
 // ---------- edit drawer ----------
 function inputFor(f, value, prefix = 'f_') {
   const id = `${prefix}${f.key}`;
@@ -533,6 +571,7 @@ function inputFor(f, value, prefix = 'f_') {
   if (f.type === 'airport') return `<select id="${id}"><option value=""></option>${meta.airports.map(([c, n]) => `<option value="${c}" ${c === value ? 'selected' : ''}>${esc(n)} (${c})</option>`).join('')}</select>`;
   if (f.type === 'enum') return `<select id="${id}"><option value=""></option>${f.options.map((o) => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   if (f.key === 'homeAddress') return `<textarea id="${id}" rows="2" maxlength="300">${v}</textarea>`;
+  if (f.key === 'addrDistrict') return `<input type="text" id="${id}" value="${v}" spellcheck="false" list="${id}_list" autocomplete="off"><datalist id="${id}_list"></datalist>`;
   return `<input type="text" id="${id}" value="${v}" spellcheck="false">`;
 }
 

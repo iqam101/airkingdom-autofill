@@ -43,6 +43,7 @@ const FIELDS = [
   { key: 'arrivalAirport', label: 'Arrival Airport', group: 'Trip', site: 'airsuvidha', required: true, type: 'airport', aliases: ['arrival airport india', 'airport of arrival', 'first international airport of arrival in india', 'to airport', 'destination'], hint: 'Airport code, for example MAA' },
   { key: 'airline', label: 'Airline', group: 'Trip', site: 'airsuvidha', required: true, aliases: ['airline name', 'carrier'] },
   { key: 'flightNo', label: 'Flight Number', group: 'Trip', site: 'airsuvidha', required: true, upper: true, aliases: ['flight', 'flight no', 'flight number arriving to india'] },
+  { key: 'group', label: 'Family / Group', group: 'Trip', site: 'both', aliases: ['family', 'family group', 'group no', 'group number', 'family no', 'family number', 'group name'], hint: 'Optional. People with the same label go on one form, up to 5. Left empty, people with the same arrival date and flight go together' },
   { key: 'seat', label: 'Seat', group: 'Trip', site: 'airsuvidha', upper: true, aliases: ['seat number', 'seat no'] },
 
   { key: 'addrLine1', label: 'Stay Name or House No', group: 'Stay in India', site: 'both', required: true, aliases: ['address in india', 'address', 'hotel', 'hotel name', 'address line 1', 'india address'], hint: 'Hotel, hospital or house' },

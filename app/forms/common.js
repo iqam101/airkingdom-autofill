@@ -77,7 +77,26 @@
     ['TRIVANDRUM', 'THIRUVANANTHAPURAM'],
     ['CALICUT', 'KOZHIKODE'],
     ['MANGLURU', 'MANGALORE', 'MANGALURU'],
+    ['KANNIYAKUMARI', 'KANYAKUMARI'],
+    ['THOOTHUKKUDI', 'THOOTHUKUDI', 'TUTICORIN'],
+    ['VILUPPURAM', 'VILLUPURAM'],
+    ['KANCHEEPURAM', 'KANCHIPURAM'],
+    ['THIRUVALLUR', 'TIRUVALLUR'],
+    ['THIRUVARUR', 'TIRUVARUR'],
+    ['THE NILGIRIS', 'NILGIRIS'],
+    ['TIRUPATHUR', 'TIRUPATTUR'],
+    ['SIVAGANGA', 'SIVAGANGAI'],
+    ['PONDICHERRY', 'PUDUCHERRY'],
   ];
+
+  function distance(a, b) {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    return d[a.length][b.length];
+  }
 
   function variants(text) {
     const n = norm(text);
@@ -99,6 +118,12 @@
     if (partial.length === 1) return partial[0].c;
     const loose = items.filter((x) => want.some((w) => w.length >= 4 && x.n.includes(w)));
     if (loose.length === 1) return loose[0].c;
+    // One or two letters apart, for place names spelled two ways (Tiruchirapalli, Tiruchirappalli).
+    if (want[0].length >= 7) {
+      const near = items.map((x) => ({ x, k: distance(x.n, want[0]) })).filter((y) => y.k <= 2).sort((a, b) => a.k - b.k);
+      const best = near.filter((y) => y.k === (near[0] && near[0].k));
+      if (best.length && new Set(best.map((y) => y.x.c.o || y.x.c)).size === 1) return best[0].x.c;
+    }
     return null;
   }
 
