@@ -11,22 +11,41 @@ const CALLING_CODES = new Set(('1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46
 
 // A phone number typed with its country code, or with the local leading 0, is split so the
 // code goes in the code box and the number alone in the number box.
-function splitPhone(codeRaw, numRaw) {
-  let code = String(codeRaw ?? '').replace(/\D/g, '');
-  const raw = String(numRaw ?? '').trim();
+// `hints` are codes the number is likely to carry (the passenger's own country). They are
+// only used to recognise a code typed at the start of a long number without "+" or "00",
+// which is what Excel leaves when it stores +94771234567 as a number.
+function splitPhone(codeRaw, numRaw, hints = []) {
+  let code = String(codeRaw ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  let raw = String(numRaw ?? '').trim();
+  // Two numbers in one cell: the first one is used.
+  const first = raw.split(/\s*(?:\/|,|;|\n|\bor\b)\s*/i)[0];
+  if (first !== raw && first.replace(/\D/g, '').length >= 7) raw = first;
   let num = raw.replace(/\D/g, '');
   if (!num) return { code, num };
-  const intl = /^\+/.test(raw) ? num : /^00/.test(num) ? num.slice(2) : '';
+  const intl = /^\D*\+/.test(raw) ? num : /^00/.test(num) ? num.slice(2) : '';
   if (intl) {
     const found = [3, 2, 1].map((n) => intl.slice(0, n)).find((c) => CALLING_CODES.has(c));
     if (code && intl.startsWith(code)) num = intl.slice(code.length);
-    else if (!code && found) { code = found; num = intl.slice(found.length); }
+    else if (found) { code = found; num = intl.slice(found.length); } // the number's own code wins
+    else num = intl;
   } else if (code && num.startsWith(code) && num.length - code.length >= 9) {
     num = num.slice(code.length);
+  } else if (!code && !num.startsWith('0') && num.length >= 11) {
+    const hint = hints.find((h) => h && num.startsWith(h) && num.length - h.length >= 7);
+    if (hint) { code = hint; num = num.slice(hint.length); }
   }
   if (code && code !== '39' && /^0\d{6,}$/.test(num)) num = num.slice(1);
   return { code, num };
 }
+
+// Calling codes of the countries most passengers come from, for the hints above.
+const COUNTRY_CODE = {
+  'SRI LANKA': '94', INDIA: '91', MALDIVES: '960', BANGLADESH: '880', PAKISTAN: '92', NEPAL: '977', 'UNITED KINGDOM': '44', 'UNITED STATES': '1',
+  'UNITED STATES OF AMERICA': '1', CANADA: '1', AUSTRALIA: '61', 'NEW ZEALAND': '64', GERMANY: '49', FRANCE: '33', ITALY: '39', SWITZERLAND: '41',
+  NETHERLANDS: '31', NORWAY: '47', SWEDEN: '46', DENMARK: '45', MALAYSIA: '60', SINGAPORE: '65', CHINA: '86', JAPAN: '81', THAILAND: '66',
+  'UNITED ARAB EMIRATES': '971', QATAR: '974', 'SAUDI ARABIA': '966', KUWAIT: '965', OMAN: '968', BAHRAIN: '973', 'SOUTH AFRICA': '27', RUSSIA: '7',
+};
+const phoneHints = (p) => [...new Set([p.nationality, p.boardingCountry].map((c) => COUNTRY_CODE[String(c ?? '').toUpperCase().replace(/[^A-Z]+/g, ' ').trim()]).filter(Boolean))];
 
 const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -132,7 +151,7 @@ function clean(raw) {
     if (r.bad) out._bad[f.key] = r.bad;
   }
   for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
-    const s = splitPhone(raw[c], raw[n]);
+    const s = splitPhone(raw[c], raw[n], phoneHints(out));
     out[c] = s.code;
     out[n] = s.num;
   }
@@ -143,8 +162,8 @@ function clean(raw) {
 // number, and the district for the state. Safe to run again on stored passengers.
 function tidy(p) {
   for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
-    if (!p[n]) continue;
-    const s = splitPhone(p[c], p[n]);
+    if (!p[n]) { if (p[c]) p[c] = String(p[c]).replace(/^0+/, ''); continue; }
+    const s = splitPhone(p[c], p[n], phoneHints(p));
     p[c] = s.code;
     p[n] = s.num;
   }
@@ -208,7 +227,7 @@ function validate(p, all = []) {
   if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(p.email)) add('email', 'error', 'Email address is not valid');
   if (p.mobileCode && !/^\d{1,4}$/.test(p.mobileCode)) add('mobileCode', 'error', 'Country code should be 1 to 4 digits');
   if (p.mobile && !/^\d{6,15}$/.test(p.mobile)) add('mobile', 'error', 'Mobile number should be 6 to 15 digits');
-  if (p.mobile && p.mobile.length > 10) add('mobile', 'warning', 'Air Suvidha accepts at most 10 digits here', 'airsuvidha');
+  if (p.mobile && !p.mobileCode && p.mobile.length >= 11) add('mobile', 'warning', 'The mobile number looks as if it starts with a country code. Type it with a + in front (+94 77...) or put the code in Mobile Country Code');
   if (p.mobileCode === '91' && p.mobile && !/^[6-9]\d{9}$/.test(p.mobile)) add('mobile', 'error', 'Indian mobile numbers have 10 digits and start with 6, 7, 8 or 9');
   if (p.emergency && !/^\d{6,15}$/.test(p.emergency)) add('emergency', 'error', 'Emergency number should be 6 to 15 digits');
   if (p.emergency && !p.emergencyCode) add('emergencyCode', 'error', 'Emergency number needs a country code');

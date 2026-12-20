@@ -138,16 +138,17 @@ function renderTable() {
 }
 
 // The same grouping the app uses when it opens the forms (main.js groupsOf), for the counts.
-function formsFor(ids) {
+function formsFor(ids, site) {
   const people = S.passengers.filter((p) => ids.includes(p.id));
   if (!$('together').checked) return people.length;
+  const max = meta.groupMax[site];
   const sizes = new Map();
   for (const p of people) {
     const key = p.group ? `${p.batchId}|g|${String(p.group).trim().toUpperCase()}` : `${p.batchId}|t|${p.arrivalDate}|${p.flightNo}`;
     sizes.set(key, (sizes.get(key) || 0) + 1);
   }
   let n = 0;
-  for (const s of sizes.values()) n += Math.ceil(s / meta.groupMax);
+  for (const s of sizes.values()) n += Math.ceil(s / max);
   return n;
 }
 
@@ -155,9 +156,11 @@ function renderBar() {
   for (const id of [...selected]) if (!S.passengers.some((p) => p.id === id)) selected.delete(id);
   const n = selected.size;
   const sites = ['earrival', 'airsuvidha'].filter((s) => $(s === 'earrival' ? 'siteEarrival' : 'siteAirsuvidha').checked);
-  const forms = n ? formsFor([...selected]) : 0;
-  const tabs = forms * sites.length;
-  $('selCount').textContent = n ? `${plural(n, 'passenger')} selected${forms < n ? `, ${plural(forms, 'form')} each site` : ''}` : 'No passengers selected';
+  const counts = sites.map((s) => (n ? formsFor([...selected], s) : 0));
+  const tabs = counts.reduce((a, b) => a + b, 0);
+  const grouped = counts.some((c) => c < n)
+    ? `, ${sites.map((s, i) => `${plural(counts[i], 'form')} on ${meta.siteNames[s]}`).join(', ')}` : '';
+  $('selCount').textContent = n ? `${plural(n, 'passenger')} selected${grouped}` : 'No passengers selected';
   $('deleteBtn').disabled = !n;
   $('runBtn').disabled = !n || !sites.length;
   $('runBtn').textContent = tabs ? `Open and fill ${plural(tabs, 'tab')}` : 'Open and fill';

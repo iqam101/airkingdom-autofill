@@ -97,13 +97,15 @@
 
   // Family application: up to 4 people besides the main passenger.
   async function familyMembers(run, list) {
+    let n = 1; // the block on the form this person goes into
     for (let i = 0; i < Math.min(list.length, 4); i++) {
       const m = list[i];
-      const n = i + 1;
-      const label = `Family member ${n}`;
-      if (!byId(`cx${n}n`)) {
-        const add = byId('btn-add-copax');
-        if (add && !add.disabled) { add.click(); await waitFor(() => byId(`cx${n}n`), 3000); }
+      const label = `Family member ${i + 1}`;
+      for (let attempt = 0; attempt < 2 && !byId(`cx${n}n`); attempt++) {
+        const add = await waitFor(() => { const b = byId('btn-add-copax'); return b && !b.disabled ? b : null; }, 3000);
+        if (!add) break;
+        add.click();
+        await waitFor(() => byId(`cx${n}n`), 5000);
       }
       if (!byId(`cx${n}n`)) { run.add(`${label}: ${m.fullName}`, m.passportNo, 'missing', 'The form did not add another family member. Add this person by hand.'); continue; }
       await run.text(`${label}: full name`, byId(`cx${n}n`), m.fullName, { required: true });
@@ -119,6 +121,7 @@
       else if (!block) run.add(elabel, m.ebolaCountries, 'missing', 'Options not found on the page');
       else if (isNone(m.ebolaCountries)) await run.radio(elabel, ebolaBoxes(block).find((x) => x.n === 'NONE').b, 'None');
       else run.manual(elabel, `Sheet says "${m.ebolaCountries}". Select the countries and enter the visit dates by hand.`);
+      n += 1;
     }
     if (list.length > 4) run.add('More family members', `${list.length - 4} more`, 'mismatch', 'The form takes 4 family members. Fill a separate form for the rest.');
   }
@@ -135,7 +138,7 @@
 
   async function isdCode(run, label, button, code) {
     const want = '+' + digits(code);
-    if (blank(code)) { run.manual(label, 'No value in the sheet'); return; }
+    if (blank(code)) { run.manual(label, 'No value in the sheet. The form shows +91 (India) until you choose the right code.'); return; }
     if (!button) { run.add(label, want, 'missing', 'Field not found on the page'); return; }
     const shown = () => (button.querySelector('.mobile-isd-select__code') || button).innerText.trim().split('\n')[0];
     if (shown() !== want) {

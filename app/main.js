@@ -170,11 +170,23 @@ function changed() {
 const newId = () => crypto.randomBytes(6).toString('hex');
 
 // ---------- form tabs ----------
-// Both forms take a main passenger and up to 4 more on the same form. People travelling
-// together share the arrival date, flight and stay, so those decide who goes together,
-// unless the sheet names the family or group.
-const GROUP_MAX = 5;
-function groupsOf(people) {
+// Each form takes a main passenger and some more people on the same form: 5 more on the
+// e-Arrival Card, 4 more on Air Suvidha (the forms' own limits, checked December 2026).
+// People travelling together share the arrival date, flight and stay, so those decide who
+// goes together, unless the sheet names the family or group.
+const GROUP_MAX = { earrival: 6, airsuvidha: 5 };
+const CONTACT_PAIRS = [['email'], ['mobile', 'mobileCode'], ['emergency', 'emergencyCode']];
+// One form carries one set of contact details. When the main passenger has none, the
+// first person on the same form who has them lends theirs.
+function withGroupContact(main, rest) {
+  for (const [key, ...more] of CONTACT_PAIRS) {
+    if (main[key]) continue;
+    const from = rest.find((m) => m[key]);
+    if (from) for (const k of [key, ...more]) main[k] = from[k];
+  }
+  return main;
+}
+function groupsOf(people, max) {
   const keyed = new Map();
   for (const p of people) {
     const key = p.group ? `${p.batchId}|g|${String(p.group).trim().toUpperCase()}` : `${p.batchId}|t|${p.arrivalDate}|${p.flightNo}`;
@@ -182,7 +194,7 @@ function groupsOf(people) {
     keyed.get(key).push(p);
   }
   const out = [];
-  for (const list of keyed.values()) for (let i = 0; i < list.length; i += GROUP_MAX) out.push(list.slice(i, i + GROUP_MAX));
+  for (const list of keyed.values()) for (let i = 0; i < list.length; i += max) out.push(list.slice(i, i + max));
   return out;
 }
 const jobIds = (jobId) => String(jobId || '').split(':')[1].split('+');
@@ -428,9 +440,9 @@ ipcMain.handle('run', (_e, { ids, sites, together }) => {
       if (stop) blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`);
       return !stop;
     });
-    for (const g of together ? groupsOf(ready) : ready.map((p) => [p])) {
-      const [main, ...rest] = g;
-      jobs.push({ jobId: `${site}:${g.map((p) => p.id).join('+')}`, site, passenger: { ...forForm(main), members: rest.map(forForm) } });
+    for (const g of together ? groupsOf(ready, GROUP_MAX[site]) : ready.map((p) => [p])) {
+      const [main, ...rest] = g.map(forForm);
+      jobs.push({ jobId: `${site}:${g.map((p) => p.id).join('+')}`, site, passenger: { ...withGroupContact(main, rest), members: rest } });
     }
   }
   if (!jobs.length) return { error: blocked.length ? 'Every selected passenger has errors to fix first. Open a row to see them.' : 'Nothing selected.' };

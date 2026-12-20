@@ -101,26 +101,41 @@
     run.manual('Captcha and declaration', 'Type the captcha and tick the declaration yourself.');
   }
 
-  // Up to 4 more people on the same card. The form adds a member row only after the
-  // previous one is complete, so each row is filled before asking for the next.
+  // Up to 5 more people on the same card ("Maximum five members can be added"). The form
+  // adds a member row only after the previous one has its name and passport number, so each
+  // row is filled before the next is asked for. A row that could not be completed is used
+  // again for the next person, so one person with a problem does not hold back the rest.
+  const MAX_MEMBERS = 5;
   async function members(run, list) {
     const all = (sel) => [...document.querySelectorAll(sel)];
     const rows = () => all('input[name="mbrName"]');
-    for (let i = 0; i < list.length; i++) {
+    let slot = 0;
+    for (let i = 0; i < Math.min(list.length, MAX_MEMBERS); i++) {
       const m = list[i];
       const label = `Member ${i + 2}`;
-      if (rows().length < i + 1) {
-        const add = all('button').find((b) => b.innerText.trim() === 'Add Member');
-        if (add) { add.click(); await waitFor(() => rows().length >= i + 1, 3000); }
+      if (rows().length < slot + 1) {
+        for (let attempt = 0; attempt < 2 && rows().length < slot + 1; attempt++) {
+          const add = all('button').find((b) => b.innerText.trim() === 'Add Member');
+          if (!add) break;
+          add.click();
+          await waitFor(() => rows().length >= slot + 1, 5000);
+        }
       }
-      if (rows().length < i + 1) {
+      if (rows().length < slot + 1) {
         run.add(`${label}: ${m.fullName}`, m.passportNo, 'missing', 'The form did not add another member row. Add this person by hand.');
         continue;
       }
-      await run.text(`${label}: full name`, rows()[i], m.fullName, { required: true });
-      await run.text(`${label}: passport number`, all('input[name="mbrPassport"]')[i], m.passportNo, { required: true });
-      await run.select(`${label}: nationality`, all('select[name="mbrNationality"]')[i], m.nationality, { required: true });
+      const named = await run.text(`${label}: full name`, rows()[slot], m.fullName, { required: true });
+      const numbered = await run.text(`${label}: passport number`, all('input[name="mbrPassport"]')[slot], m.passportNo, { required: true });
+      await run.select(`${label}: nationality`, all('select[name="mbrNationality"]')[slot], m.nationality, { required: true });
+      if (named && numbered) slot += 1;
+      else {
+        // One line for the person instead of a line per box of a row that is reused.
+        run.items = run.items.filter((x) => !x.label.startsWith(`${label}: `));
+        run.add(`${label}: ${m.fullName || m.passportNo || 'unnamed'}`, '', 'mismatch', 'Not added: the name or passport number is missing or too long for the form. Add this person by hand.');
+      }
     }
+    if (list.length > MAX_MEMBERS) run.add('More members', `${list.length - MAX_MEMBERS} more`, 'mismatch', `The form takes ${MAX_MEMBERS} members. Fill a separate form for the rest.`);
   }
 
   AK.fillers.earrival = {
