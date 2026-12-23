@@ -25,10 +25,13 @@ const AIRPORTS = [
 ];
 
 // site: which form needs the field. required: must be present before that form can be filled.
+// Countries Air Suvidha asks about by name.
+const EBOLA_COUNTRIES = ['DR Congo (DRC)', 'Uganda', 'South Sudan', 'Kenya'];
+
 const FIELDS = [
   { key: 'fullName', label: 'Full Name', group: 'Passport', site: 'both', required: true, upper: true, aliases: ['name', 'passenger name', 'name as in passport', 'customer name'], hint: 'Exactly as printed in the passport' },
   { key: 'passportNo', label: 'Passport Number', group: 'Passport', site: 'both', required: true, upper: true, aliases: ['passport', 'passport no', 'pp no'] },
-  { key: 'nationality', label: 'Nationality', group: 'Passport', site: 'both', required: true, aliases: ['country', 'citizenship'], hint: 'Country name, for example Sri Lanka' },
+  { key: 'nationality', label: 'Nationality', group: 'Passport', site: 'both', required: true, type: 'country', aliases: ['country', 'citizenship'], hint: 'Country name, for example Sri Lanka' },
   { key: 'gender', label: 'Gender', group: 'Passport', site: 'airsuvidha', required: true, type: 'enum', options: ['Male', 'Female', 'Other'], aliases: ['sex'] },
   { key: 'dob', label: 'Date of Birth', group: 'Passport', site: 'airsuvidha', required: true, type: 'date', aliases: ['dob', 'birth date', 'birthday'], hint: 'Used to work out the age' },
   { key: 'passportExpiry', label: 'Passport Expiry', group: 'Passport', site: 'both', type: 'date', aliases: ['expiry', 'expiry date', 'date of expiry'], hint: 'Not typed into the forms. Checked against the arrival date' },
@@ -38,12 +41,12 @@ const FIELDS = [
   { key: 'arrivalDate', label: 'Arrival Date', group: 'Trip', site: 'both', required: true, type: 'date', aliases: ['date of arrival', 'arrival'] },
   { key: 'arrivalTime', label: 'Arrival Time (IST)', group: 'Trip', site: 'airsuvidha', required: true, type: 'time', aliases: ['arrival time', 'time of arrival', 'eta'] },
   { key: 'departureDate', label: 'Departure Date', group: 'Trip', site: 'airsuvidha', required: true, type: 'date', aliases: ['date of departure', 'departure', 'date of departure from boarding country'] },
-  { key: 'boardingCountry', label: 'Boarding Country', group: 'Trip', site: 'airsuvidha', required: true, aliases: ['first country of boarding', 'departure country', 'from country'] },
+  { key: 'boardingCountry', label: 'Boarding Country', group: 'Trip', site: 'airsuvidha', required: true, type: 'country', aliases: ['first country of boarding', 'departure country', 'from country'] },
   { key: 'boardingAirport', label: 'Boarding Airport', group: 'Trip', site: 'airsuvidha', required: true, aliases: ['airport of first boarding', 'departure airport', 'from airport'] },
   { key: 'arrivalAirport', label: 'Arrival Airport', group: 'Trip', site: 'airsuvidha', required: true, type: 'airport', aliases: ['arrival airport india', 'airport of arrival', 'first international airport of arrival in india', 'to airport', 'destination'], hint: 'Airport code, for example MAA' },
   { key: 'airline', label: 'Airline', group: 'Trip', site: 'airsuvidha', required: true, aliases: ['airline name', 'carrier'] },
   { key: 'flightNo', label: 'Flight Number', group: 'Trip', site: 'airsuvidha', required: true, upper: true, aliases: ['flight', 'flight no', 'flight number arriving to india'] },
-  { key: 'group', label: 'Family / Group', group: 'Trip', site: 'both', aliases: ['family', 'family group', 'group no', 'group number', 'family no', 'family number', 'group name'], hint: 'Optional. People with the same label go on one form (6 on the e-Arrival Card, 5 on Air Suvidha). Left empty, people with the same arrival date and flight go together' },
+  { key: 'group', label: 'Family / Group', group: 'Trip', site: 'both', aliases: ['family', 'family group', 'group no', 'group number', 'family no', 'family number', 'group name'], hint: 'Optional, for your own reference. It does not change who goes on which form' },
   { key: 'seat', label: 'Seat', group: 'Trip', site: 'airsuvidha', upper: true, aliases: ['seat number', 'seat no'] },
 
   { key: 'addrLine1', label: 'Stay Name or House No', group: 'Stay in India', site: 'both', required: true, aliases: ['address in india', 'address', 'hotel', 'hotel name', 'address line 1', 'india address'], hint: 'Hotel, hospital or house' },
@@ -56,16 +59,16 @@ const FIELDS = [
   { key: 'stayTo', label: 'Stay Until', group: 'Stay in India', site: 'airsuvidha', type: 'date', aliases: ['stay to', 'visit to', 'date to', 'return date', 'leaving india'], hint: 'Only asked when an Ebola-affected country is declared' },
 
   { key: 'email', label: 'Email', group: 'Contact', site: 'both', required: true, aliases: ['email id', 'email address', 'e mail'] },
-  { key: 'mobileCode', label: 'Mobile Country Code', group: 'Contact', site: 'both', required: true, aliases: ['isd', 'isd code', 'country code', 'mobile code'], hint: 'Digits only, for example 94' },
-  { key: 'mobile', label: 'Mobile Number', group: 'Contact', site: 'both', required: true, aliases: ['mobile', 'phone', 'contact number', 'telephone'] },
-  { key: 'emergencyCode', label: 'Emergency Country Code', group: 'Contact', site: 'earrival', aliases: ['emergency code', 'emergency isd'] },
-  { key: 'emergency', label: 'Emergency Number', group: 'Contact', site: 'earrival', aliases: ['emergency contact', 'emergency contact number'] },
+  { key: 'mobileCode', label: 'Mobile Country Code', group: 'Contact', site: 'both', required: true, type: 'code', aliases: ['isd', 'isd code', 'country code', 'mobile code'], hint: 'Digits only, for example 94' },
+  { key: 'mobile', label: 'Mobile Number', group: 'Contact', site: 'both', required: true, codeKey: 'mobileCode', aliases: ['mobile', 'phone', 'contact number', 'telephone'] },
+  { key: 'emergencyCode', label: 'Emergency Country Code', group: 'Contact', site: 'earrival', required: true, type: 'code', aliases: ['emergency code', 'emergency isd'] },
+  { key: 'emergency', label: 'Emergency Number', group: 'Contact', site: 'earrival', required: true, codeKey: 'emergencyCode', aliases: ['emergency contact', 'emergency contact number'] },
   { key: 'homeAddress', label: 'Home Address', group: 'Contact', site: 'airsuvidha', required: true, aliases: ['permanent address', 'permanent home address', 'address abroad', 'home country address'], hint: 'Permanent address in the home country' },
 
-  { key: 'countriesVisited', label: 'Countries Visited (Last 6 Days)', group: 'Declarations', site: 'earrival', declaration: true, aliases: ['countries visited', 'countries visited in last six days'], hint: 'None, or the country names' },
-  { key: 'ebolaCountries', label: 'Ebola Countries (Last 21 Days)', group: 'Declarations', site: 'airsuvidha', declaration: true, aliases: ['ebola', 'ebola countries'], hint: 'None, or the country names' },
-  { key: 'exposure', label: 'Exposure History', group: 'Declarations', site: 'airsuvidha', declaration: true, aliases: ['contact exposure history', 'exposure'], hint: 'No, or leave empty to answer on the form' },
-  { key: 'symptoms', label: 'Symptoms', group: 'Declarations', site: 'airsuvidha', declaration: true, aliases: ['current symptoms'], hint: 'None, or leave empty to answer on the form' },
+  { key: 'countriesVisited', label: 'Countries Visited (Last 6 Days)', group: 'Declarations', site: 'earrival', declaration: true, type: 'yesno', details: 'countries', aliases: ['countries visited', 'countries visited in last six days'], hint: 'No, or the country names' },
+  { key: 'ebolaCountries', label: 'Ebola Countries (Last 21 Days)', group: 'Declarations', site: 'airsuvidha', declaration: true, type: 'yesno', details: EBOLA_COUNTRIES, aliases: ['ebola', 'ebola countries'], hint: 'No, or the country names' },
+  { key: 'exposure', label: 'Exposure History', group: 'Declarations', site: 'airsuvidha', declaration: true, type: 'yesno', aliases: ['contact exposure history', 'exposure'], hint: 'Yes is answered by hand on the form' },
+  { key: 'symptoms', label: 'Symptoms', group: 'Declarations', site: 'airsuvidha', declaration: true, type: 'yesno', aliases: ['current symptoms'], hint: 'Yes is answered by hand on the form' },
 ];
 
 const ADDRESS_KEYS = ['addrLine1', 'addrLine2', 'addrState', 'addrDistrict', 'addrPin', 'stayType'];

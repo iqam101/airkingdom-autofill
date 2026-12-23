@@ -81,6 +81,10 @@ async function writeTemplate(filePath, sample) {
     if (f.type === 'date') col.numFmt = 'dd/mm/yyyy';
     if (f.type === 'time') col.numFmt = 'hh:mm';
     if (['passportNo', 'mobileCode', 'mobile', 'emergencyCode', 'emergency', 'addrPin', 'flightNo', 'seat'].includes(f.key)) col.numFmt = '@';
+    // A pick list, but country names can still be typed instead of Yes.
+    if (f.type === 'yesno') {
+      for (let r = 2; r <= 500; r++) ws.getCell(r, i + 1).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: ['"No,Yes"'] };
+    }
     if (f.type === 'enum' && f.options.join(',').length < 250) {
       for (let r = 2; r <= 500; r++) {
         ws.getCell(r, i + 1).dataValidation = { type: 'list', allowBlank: true, formulae: [`"${f.options.join(',')}"`] };

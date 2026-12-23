@@ -40,7 +40,8 @@
       await run.radio(label, f.noCountry, 'No Country Visited');
       return;
     }
-    const wanted = String(value).split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+    if (/^yes$/i.test(String(value).trim())) { run.manual(label, 'Answered Yes without the country names. Pick the countries on the form.'); return; }
+    const wanted = String(value).split(/[;\n]+|,(?! Republic)/).map((s) => s.trim()).filter(Boolean);
     const input = f.countriesInput;
     if (!input) { run.add(label, value, 'missing', 'Country picker not found on the page'); return; }
     if (f.noCountry && f.noCountry.checked) { f.noCountry.click(); await sleep(150); }
@@ -93,11 +94,10 @@
     await run.text('Email', f.email, p.email, { required: true });
     await run.text('Mobile country code', f.mobileCode, digits(p.mobileCode), { required: true });
     await run.text('Mobile number', f.mobile, digits(p.mobile), { required: true });
-    if (!blank(p.emergency)) {
-      await run.text('Emergency country code', f.emergencyCode, digits(p.emergencyCode));
-      await run.text('Emergency contact number', f.emergency, digits(p.emergency));
-    }
+    await run.text('Emergency country code', f.emergencyCode, digits(p.emergencyCode), { required: true });
+    await run.text('Emergency contact number', f.emergency, digits(p.emergency), { required: true });
     await members(run, p.members || []);
+    run.shared(p, [['purpose', 'Purpose'], ['countriesVisited', 'Countries visited'], ['addrLine1', 'Address in India']]);
     run.manual('Captcha and declaration', 'Type the captcha and tick the declaration yourself.');
   }
 

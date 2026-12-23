@@ -146,6 +146,17 @@
     // `optional` marks a reminder that does not hold back moving to the next page.
     manual(label, note, optional) { this.add(label, '', 'manual', note).optional = !!optional; }
 
+    // Details the form asks only once, for everybody on it, are taken from the main
+    // passenger. Says so when somebody else on the form has a different answer.
+    shared(p, details) {
+      for (const [key, label] of details) {
+        const differ = (p.members || []).filter((m) => !blank(m[key]) && norm(m[key]) !== norm(p[key]));
+        if (differ.length) {
+          this.manual(`${label}: one answer for everyone`, `The form asks this once, so ${p.fullName}'s answer was used. Different in the sheet for: ${differ.map((m) => `${m.fullName} (${m[key]})`).join(', ')}.`);
+        }
+      }
+    }
+
     async text(label, el, value, opts = {}) {
       if (blank(value)) { if (opts.required) this.manual(label, 'No value in the sheet'); return false; }
       if (!el) { this.add(label, value, 'missing', 'Field not found on the page'); return false; }

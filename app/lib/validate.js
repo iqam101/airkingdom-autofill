@@ -124,6 +124,14 @@ const DEMONYMS = {
   'NEW ZEALANDER': 'New Zealand', 'SOUTH AFRICAN': 'South Africa', RUSSIAN: 'Russia', QATARI: 'Qatar', SAUDI: 'Saudi Arabia', KUWAITI: 'Kuwait', OMANI: 'Oman',
 };
 
+// "None", "Nil" and the like all mean No. Anything else, such as country names, is kept.
+function toYesNo(v) {
+  const s = squash(v);
+  if (/^(none|no|n|nil|n\/a|na|false|none of (the )?above)$/i.test(s)) return { value: 'No' };
+  if (/^(yes|y|true)$/i.test(s)) return { value: 'Yes' };
+  return { value: s };
+}
+
 const GENDER = { M: 'Male', MALE: 'Male', F: 'Female', FEMALE: 'Female', O: 'Other', OTHER: 'Other', X: 'Other' };
 
 // Turns one raw record (from Excel or the edit form) into canonical values.
@@ -139,6 +147,7 @@ function clean(raw) {
     else if (f.key === 'gender') { const s = squash(v); r = !s ? { value: '' } : GENDER[norm(s)] ? { value: GENDER[norm(s)] } : { value: '', bad: s }; }
     else if (f.key === 'addrState') r = toEnum(String(v ?? '').replace(/pondicherry/i, 'Puducherry').replace(/orissa/i, 'Odisha'), STATES);
     else if (f.type === 'enum') r = toEnum(v, f.options);
+    else if (f.type === 'yesno') r = toYesNo(v);
     else r = { value: squash(v) };
     let val = r.value;
     if (f.upper) val = val.toUpperCase();
@@ -230,7 +239,6 @@ function validate(p, all = []) {
   if (p.mobile && !p.mobileCode && p.mobile.length >= 11) add('mobile', 'warning', 'The mobile number looks as if it starts with a country code. Type it with a + in front (+94 77...) or put the code in Mobile Country Code');
   if (p.mobileCode === '91' && p.mobile && !/^[6-9]\d{9}$/.test(p.mobile)) add('mobile', 'error', 'Indian mobile numbers have 10 digits and start with 6, 7, 8 or 9');
   if (p.emergency && !/^\d{6,15}$/.test(p.emergency)) add('emergency', 'error', 'Emergency number should be 6 to 15 digits');
-  if (p.emergency && !p.emergencyCode) add('emergencyCode', 'error', 'Emergency number needs a country code');
   if (p.addrState && p.addrDistrict && districtsOf(p.addrState).length && !matchDistrict(p.addrState, p.addrDistrict)) {
     add('addrDistrict', 'warning', `"${p.addrDistrict}" is not a district of ${p.addrState} on the forms. Choose one from the list, for example the district the town is in`);
   }

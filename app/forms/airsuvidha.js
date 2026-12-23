@@ -274,6 +274,7 @@
       await run.text('PIN code', byId('f-pin-f'), digits(p.addrPin), { required: true });
       await run.text('Permanent home address', byId('f-homeaddr'), p.homeAddress, { required: true });
     }
+    run.shared(p, [['purpose', 'Purpose'], ['addrLine1', 'Stay address'], ['homeAddress', 'Home address']]);
     run.manual('Messenger / alternate contact', 'Choose the messaging app option on the page if it is asked.', true);
   }
 

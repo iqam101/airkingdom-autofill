@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fields = require('./lib/fields');
 const { clean, tidy, validate, ageOn, parseMrz } = require('./lib/validate');
 const { districtLists } = require('./lib/places');
+const { COUNTRIES } = require('./lib/countries');
 const { readWorkbook, writeTemplate } = require('./lib/excel');
 const { Forms, MAX_OPEN } = require('./lib/forms');
 
@@ -28,7 +29,7 @@ const testPreset = () => ({
     addrLine1: 'Test Hotel', addrLine2: '2nd Street, Kolathur', addrState: 'Tamil Nadu', addrDistrict: 'Chennai', addrPin: '600110', stayType: 'Hotel',
     email: 'test@example.com', mobileCode: '94', mobile: '0770000000', emergencyCode: '91', emergency: '7700000000',
     homeAddress: '12 Test Road, Colombo, Sri Lanka',
-    countriesVisited: 'None', ebolaCountries: 'None', exposure: 'No', symptoms: 'None',
+    countriesVisited: 'No', ebolaCountries: 'No', exposure: 'No', symptoms: 'No',
   },
 });
 // Each imported sheet is a list (shown as a card). Every passenger belongs to one list.
@@ -170,11 +171,14 @@ function changed() {
 const newId = () => crypto.randomBytes(6).toString('hex');
 
 // ---------- form tabs ----------
-// Each form takes a main passenger and some more people on the same form: 5 more on the
-// e-Arrival Card, 4 more on Air Suvidha (the forms' own limits, checked December 2026).
-// People travelling together share the arrival date, flight and stay, so those decide who
-// goes together, unless the sheet names the family or group.
-const GROUP_MAX = { earrival: 6, airsuvidha: 5 };
+// People on one form, the main passenger included. Air Suvidha takes no more than 5 (a main
+// passenger and 4 members, checked December 2026). The e-Arrival Card would take 6, but the
+// office works in fives.
+const GROUP_MAX = { earrival: 5, airsuvidha: 5 };
+// Forms are filled up in list order, whether or not people are one family. Only what the
+// form asks once for everybody keeps people apart: the arrival date on the e-Arrival Card,
+// and the arrival date and flight on Air Suvidha.
+const GROUP_KEYS = { earrival: ['arrivalDate'], airsuvidha: ['arrivalDate', 'flightNo'] };
 const CONTACT_PAIRS = [['email'], ['mobile', 'mobileCode'], ['emergency', 'emergencyCode']];
 // One form carries one set of contact details. When the main passenger has none, the
 // first person on the same form who has them lends theirs.
@@ -186,10 +190,11 @@ function withGroupContact(main, rest) {
   }
   return main;
 }
-function groupsOf(people, max) {
+function groupsOf(people, site) {
+  const max = GROUP_MAX[site];
   const keyed = new Map();
   for (const p of people) {
-    const key = p.group ? `${p.batchId}|g|${String(p.group).trim().toUpperCase()}` : `${p.batchId}|t|${p.arrivalDate}|${p.flightNo}`;
+    const key = [p.batchId, ...GROUP_KEYS[site].map((k) => p[k] || '')].join('|');
     if (!keyed.has(key)) keyed.set(key, []);
     keyed.get(key).push(p);
   }
@@ -269,7 +274,7 @@ function importRows(result, batchId) {
 
 ipcMain.handle('meta', () => ({
   fields: fields.FIELDS, airports: fields.AIRPORTS, addressKeys: fields.ADDRESS_KEYS, contactKeys: fields.CONTACT_DEFAULT_KEYS, siteNames: SITE_NAMES, maxTabs: MAX_OPEN,
-  districts: districtLists(fields.STATES), groupMax: GROUP_MAX,
+  districts: districtLists(fields.STATES), groupMax: GROUP_MAX, groupKeys: GROUP_KEYS, countries: COUNTRIES,
 }));
 ipcMain.handle('state', () => view());
 
@@ -440,7 +445,7 @@ ipcMain.handle('run', (_e, { ids, sites, together }) => {
       if (stop) blocked.push(`${p.fullName || p.passportNo || 'Unnamed'} (${SITE_NAMES[site]})`);
       return !stop;
     });
-    for (const g of together ? groupsOf(ready, GROUP_MAX[site]) : ready.map((p) => [p])) {
+    for (const g of together ? groupsOf(ready, site) : ready.map((p) => [p])) {
       const [main, ...rest] = g.map(forForm);
       jobs.push({ jobId: `${site}:${g.map((p) => p.id).join('+')}`, site, passenger: { ...withGroupContact(main, rest), members: rest } });
     }

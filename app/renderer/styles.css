@@ -126,6 +126,9 @@ td button.link { font-size: 12px; }
 .field.error .msg { color: var(--bad); }
 .field.warning .msg { color: var(--warn); }
 .field.wide { grid-column: 1 / -1; }
+.phone { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px; }
+.yn-more { margin-top: 6px; display: grid; gap: 6px; }
+.yn-more[hidden] { display: none; }
 .box { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #f7f9fc; }
 .box .row { display: flex; gap: 8px; margin-top: 6px; }
 .box textarea { font-family: Consolas, monospace; font-size: 12px; }

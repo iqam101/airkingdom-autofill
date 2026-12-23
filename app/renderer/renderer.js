@@ -144,7 +144,7 @@ function formsFor(ids, site) {
   const max = meta.groupMax[site];
   const sizes = new Map();
   for (const p of people) {
-    const key = p.group ? `${p.batchId}|g|${String(p.group).trim().toUpperCase()}` : `${p.batchId}|t|${p.arrivalDate}|${p.flightNo}`;
+    const key = [p.batchId, ...meta.groupKeys[site].map((k) => p[k] || '')].join('|');
     sizes.set(key, (sizes.get(key) || 0) + 1);
   }
   let n = 0;
@@ -368,10 +368,10 @@ function openTrip(intro) {
     }
     if (g === 'Declarations') html += '<p class="muted">These are each passenger\'s own answers. Only fill them here if you have confirmed the same answer for everyone selected.</p>';
     html += '<div class="grid">';
-    for (const f of meta.fields.filter((x) => x.group === g)) {
-      const wide = ['addrLine1', 'addrLine2', 'homeAddress', 'email'].includes(f.key);
+    for (const f of meta.fields.filter((x) => x.group === g && x.type !== 'code')) {
+      const wide = f.codeKey || ['addrLine1', 'addrLine2', 'homeAddress', 'email'].includes(f.key);
       const d = S.defaults[f.key] || '';
-      html += `<div class="field ${wide ? 'wide' : ''}"><label for="t_${f.key}">${esc(f.label)}</label>${inputFor(f, d, 't_')}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
+      html += `<div class="field ${wide ? 'wide' : ''}"><label for="t_${f.key}">${esc(f.label)}</label>${inputFor(f, d, 't_', S.defaults)}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
     }
     html += '</div></div>';
   }
@@ -392,7 +392,7 @@ function openTrip(intro) {
     const pr = S.presets.find((x) => x.id === $('presetPick').value);
     $('presetDel').disabled = !pr;
     if (!pr) return;
-    for (const f of meta.fields) if (f.group !== 'Passport') $(`t_${f.key}`).value = pr.values[f.key] || '';
+    for (const f of meta.fields) if (f.group !== 'Passport') setInput(`t_${f.key}`, pr.values[f.key]);
     if ($('tripAddr')) $('tripAddr').value = '';
     $('presetName').value = pr.name;
   };
@@ -472,9 +472,11 @@ function renderNeeds(keep) {
       }
       if (g === 'Declarations') html += '<p class="muted" style="margin:0 0 8px">Each passenger\'s own answers. Fill these only if you have confirmed the same answer for everyone.</p>';
       html += '<div class="grid">';
-      for (const { f, missing } of list.filter((x) => x.f.group === g)) {
+      // A country code is asked together with its number, or alone when only the code is missing.
+      const withNumber = (c) => list.some((x) => x.f.codeKey === c.key);
+      for (const { f, missing } of list.filter((x) => x.f.group === g && !withNumber(x.f))) {
         const count = missing === n ? (n === 1 ? 'missing' : `missing for all ${n}`) : `missing for ${missing} of ${n}`;
-        html += `<div class="field"><label for="n_${f.key}">${esc(f.label)} <span class="count">${count}</span></label>${inputFor(f, keep[f.key] || '', 'n_')}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
+        html += `<div class="field"><label for="n_${f.key}">${esc(f.label)} <span class="count">${count}</span></label>${inputFor(f, keep[f.key] || '', 'n_', keep)}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
       }
       html += '</div></div>';
     }
@@ -488,7 +490,7 @@ function renderNeeds(keep) {
   if (preset) preset.onchange = () => {
     const pr = S.presets.find((x) => x.id === preset.value);
     if (!pr) return;
-    for (const [k, v] of Object.entries(pr.values)) if ($(`n_${k}`) && v) $(`n_${k}`).value = v;
+    for (const [k, v] of Object.entries(pr.values)) if ($(`n_${k}`) && v) setInput(`n_${k}`, v);
   };
   const addr = $('n_addr');
   if (addr) addr.onchange = () => {
@@ -566,9 +568,69 @@ document.addEventListener('change', (e) => { if (e.target.id && e.target.id.ends
 document.addEventListener('focusin', (e) => { if (e.target.id && e.target.id.endsWith('addrDistrict')) fillDistrictLists(); });
 
 // ---------- edit drawer ----------
-function inputFor(f, value, prefix = 'f_') {
+// Puts a value in a box made by inputFor, whatever kind of box it is.
+function setInput(id, value) {
+  const el = $(id);
+  const v = value || '';
+  if (el.tagName === 'SELECT' && v && ![...el.options].some((o) => o.value === v)) el.add(new Option(v, v));
+  el.value = v;
+  const yn = el.closest('[data-yn]');
+  if (yn) showYesNo(yn);
+}
+
+// Yes/No answers. The answer itself is kept in the hidden box: No, Yes, or the country names.
+const isNo = (v) => /^(no|none|nil|n\/a|na)$/i.test(String(v || '').trim());
+function showYesNo(yn) {
+  const v = yn.querySelector('[data-yn-value]').value.trim();
+  yn.querySelector('[data-yn-pick]').value = !v ? '' : isNo(v) ? 'No' : 'Yes';
+  const more = yn.querySelector('[data-yn-more]');
+  if (!more) return;
+  more.hidden = !v || isNo(v);
+  more.querySelector('[data-yn-text]').value = more.hidden || /^yes$/i.test(v) ? '' : v;
+}
+document.addEventListener('change', (e) => {
+  const yn = e.target.closest('[data-yn]');
+  if (!yn) return;
+  const box = yn.querySelector('[data-yn-value]');
+  if (e.target.matches('[data-yn-pick]')) { box.value = e.target.value; showYesNo(yn); }
+  if (e.target.matches('[data-yn-add]') && e.target.value) {
+    const names = box.value.split(/[;\n]+/).map((s) => s.trim()).filter((s) => s && !/^yes$/i.test(s));
+    if (!names.includes(e.target.value)) names.push(e.target.value);
+    box.value = names.join('; ');
+    e.target.value = '';
+    showYesNo(yn);
+  }
+});
+document.addEventListener('input', (e) => {
+  if (e.target.matches('[data-yn-text]')) e.target.closest('[data-yn]').querySelector('[data-yn-value]').value = e.target.value.trim() || 'Yes';
+});
+
+const optionList = (pairs, value) => {
+  const same = (a) => String(a).toUpperCase() === String(value || '').toUpperCase();
+  const i = value ? pairs.findIndex(([v]) => same(v)) : -1;
+  // A value that is not on the list is kept as its own option, never dropped.
+  const extra = value && i < 0 ? `<option value="${esc(value)}" selected>${esc(value)}</option>` : '';
+  return `<option value=""></option>${extra}${pairs.map(([v, text], n) => `<option value="${esc(v)}" ${n === i ? 'selected' : ''}>${esc(text)}</option>`).join('')}`;
+};
+function codeSelect(id, value) {
+  return `<select id="${id}" aria-label="Country code" title="Country code">${optionList(meta.countries.filter(([, c]) => c).map(([n, c]) => [c, `+${c} ${n}`]), value)}</select>`;
+}
+
+// `all` is the record the value comes from; a phone number also shows its country code.
+function inputFor(f, value, prefix = 'f_', all = {}) {
   const id = `${prefix}${f.key}`;
   const v = esc(value || '');
+  if (f.codeKey) return `<div class="phone">${codeSelect(`${prefix}${f.codeKey}`, all[f.codeKey])}<input type="text" inputmode="tel" id="${id}" value="${v}" placeholder="Number" spellcheck="false"></div>`;
+  if (f.type === 'code') return codeSelect(id, value);
+  if (f.type === 'country') return `<select id="${id}">${optionList(meta.countries.map(([n]) => [n, n]), value)}</select>`;
+  if (f.type === 'yesno') {
+    const yes = value && !isNo(value);
+    const names = yes && !/^yes$/i.test(value) ? v : '';
+    const choices = f.details === 'countries' ? meta.countries.map(([n]) => n) : f.details;
+    const more = choices ? `<div class="yn-more" data-yn-more ${yes ? '' : 'hidden'}><select data-yn-add aria-label="Add a country"><option value="">Add a country</option>${choices.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+      <input type="text" data-yn-text value="${names}" placeholder="Countries chosen" spellcheck="false" aria-label="Countries chosen"></div>` : '';
+    return `<div data-yn><input type="hidden" data-yn-value id="${id}" value="${v}"><select data-yn-pick aria-label="${esc(f.label)}"><option value="">Choose</option><option ${value && !yes ? 'selected' : ''}>No</option><option ${yes ? 'selected' : ''}>Yes</option></select>${more}</div>`;
+  }
   if (f.type === 'date') return `<input type="date" id="${id}" value="${v}" max="2099-12-31">`;
   if (f.type === 'time') return `<input type="time" id="${id}" value="${v}" step="900">`;
   if (f.type === 'airport') return `<select id="${id}"><option value=""></option>${meta.airports.map(([c, n]) => `<option value="${c}" ${c === value ? 'selected' : ''}>${esc(n)} (${c})</option>`).join('')}</select>`;
@@ -592,13 +654,14 @@ function openDrawer(p) {
     }
     if (g === 'Declarations') html += '<p class="muted" style="margin:0 0 8px">These are the passenger\'s own answers. An empty one is never guessed and is left for you on the form.</p>';
     html += '<div class="grid">';
-    for (const f of meta.fields.filter((x) => x.group === g)) {
+    for (const f of meta.fields.filter((x) => x.group === g && x.type !== 'code')) {
       const bad = p._bad && p._bad[f.key];
-      const issue = (p.issues || []).find((i) => i.field === f.key && i.level === 'error') || (p.issues || []).find((i) => i.field === f.key);
-      const wide = ['fullName', 'addrLine1', 'addrLine2', 'homeAddress', 'email'].includes(f.key);
+      const mine = (p.issues || []).filter((i) => i.field === f.key || (f.codeKey && i.field === f.codeKey));
+      const issue = mine.find((i) => i.level === 'error') || mine[0];
+      const wide = f.codeKey || ['fullName', 'addrLine1', 'addrLine2', 'homeAddress', 'email'].includes(f.key);
       html += `<div class="field ${wide ? 'wide' : ''} ${issue && p.id ? issue.level : ''}" data-field="${f.key}">
         <label for="f_${f.key}">${esc(f.label)}${f.required && S.defaults.strict ? ' <span class="req">*</span>' : ''}</label>
-        ${inputFor(f, p[f.key])}
+        ${inputFor(f, p[f.key], 'f_', p)}
         ${issue && p.id ? `<span class="msg">${esc(issue.message)}</span>` : bad ? `<span class="msg">Sheet value: ${esc(bad)}</span>` : f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}
       </div>`;
     }
@@ -679,13 +742,13 @@ function readSettings() {
 
 function openSettings() {
   const d = S.defaults;
-  const label = (k) => meta.fields.find((f) => f.key === k).label;
+  const field = (k) => meta.fields.find((f) => f.key === k);
   openDialog('Settings',
     `<p>When a row in the sheet has no stay address, the default address below is used. When it has no email or phone, the default contact details are used. This is how one address or one agency email can serve many customers.</p>
      <div class="group"><h3>Stay addresses in India</h3><div id="addrList">${S.addresses.map((a, i) => addressBlock(a, i, a.id === d.addressId)).join('')}</div>
      <button id="addAddr">Add an address</button></div>
      <div class="group"><h3>Default contact details</h3><div class="grid">
-       ${meta.contactKeys.map((k) => `<div class="field ${k === 'email' ? 'wide' : ''}"><label for="d_${k}">${esc(label(k))}</label><input type="text" id="d_${k}" value="${esc(d[k] || '')}" spellcheck="false"></div>`).join('')}
+       ${meta.contactKeys.map(field).filter((f) => f.type !== 'code').map((f) => `<div class="field wide"><label for="d_${f.key}">${esc(f.label)}</label>${inputFor(f, d[f.key], 'd_', d)}</div>`).join('')}
      </div></div>
      <div class="group"><h3>Name order</h3><div class="field"><label for="d_nameOrder">When the sheet has Surname and Other Name columns, write the full name as</label>
        <select id="d_nameOrder"><option value="surnameFirst">Surname, then other names</option><option value="givenFirst" ${d.nameOrder === 'givenFirst' ? 'selected' : ''}>Other names, then surname</option></select>
