@@ -247,7 +247,7 @@
   }
 
   const VISA = {
-    TOURIST: 'Tourist Visa', BUSINESS: 'Business Visa', MEDICAL: 'Medical Visa', CONFERENCE: 'Conference Visa',
+    PILGRIMAGE: 'Tourist Visa', TOURIST: 'Tourist Visa', BUSINESS: 'Business Visa', MEDICAL: 'Medical Visa', CONFERENCE: 'Conference Visa',
     RESEARCH: 'Research Visa', STUDY: 'Student Visa', STUDENT: 'Student Visa', EMPLOYMENT: 'Employment Visa',
     'OFFICIAL DIPLOMATIC': 'Diplomat Visa / UN Diplomat Visa / Official',
   };

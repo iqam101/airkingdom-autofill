@@ -1,7 +1,7 @@
 // One definition of every passenger field. Used by the Excel import, the template,
 // validation and the edit form, so they can never disagree.
 
-const PURPOSES = ['TOURIST', 'BUSINESS', 'MEDICAL', 'AYUSH', 'CONFERENCE', 'RESEARCH', 'STUDY', 'EMPLOYMENT', 'OFFICIAL/DIPLOMATIC', 'OTHER'];
+const PURPOSES = ['PILGRIMAGE', 'TOURIST', 'BUSINESS', 'MEDICAL', 'AYUSH', 'CONFERENCE', 'RESEARCH', 'STUDY', 'EMPLOYMENT', 'OFFICIAL/DIPLOMATIC', 'OTHER'];
 
 const VISA_TYPES = ['Tourist Visa', 'Medical Visa', 'Medical Attendant Visa', 'Business Visa', 'Employment Visa', 'Student Visa',
   'Research Visa', 'Conference Visa', 'Journalist Visa', 'Diplomat Visa / UN Diplomat Visa / Official', 'Miscellaneous Visa', 'Transit Visa', 'Others'];

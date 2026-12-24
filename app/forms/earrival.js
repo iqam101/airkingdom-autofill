@@ -72,7 +72,10 @@
     await run.text('Full name', f.name, p.fullName, { required: true });
     await run.select('Nationality', f.nationality, p.nationality, { required: true });
     await run.text('Passport number', f.passport, p.passportNo, { required: true });
-    await run.select('Purpose', f.purpose, p.purpose, { required: true });
+    // The site's own list has no pilgrimage option.
+    const pilgrim = norm(p.purpose) === 'PILGRIMAGE' && f.purpose && !bestMatch([...f.purpose.options], p.purpose);
+    await run.select('Purpose', f.purpose, pilgrim ? 'TOURIST' : p.purpose, { required: true });
+    if (pilgrim) run.manual('Purpose: pilgrimage', 'This form has no Pilgrimage option, so Tourist was chosen. Change it on the page if needed.', true);
     await run.text('Date of arrival', f.date, dmy(p.arrivalDate, '/'), { required: true });
     // Close the calendar that opens on the date box, so it does not cover the form.
     if (f.date) {
