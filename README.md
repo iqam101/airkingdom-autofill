@@ -31,7 +31,7 @@ Computers that used version 1.0.4 or earlier also had a Chrome extension. It is 
 4. Or select passengers, choose the forms, press Open and fill. The forms window opens with one tab per passenger and form, and fills them all one after another in the background.
 5. The first form is on screen. The line under the tabs says what to do: type the captcha (e-Arrival) or the OTP (Air Suvidha), tick the declaration, submit. Then press Next customer to go to the next form. The other forms keep filling meanwhile, and the screen never switches by itself.
 
-Saved addresses and defaults holds stay addresses and the agency contact details. A row with no address or no email in the sheet gets the default, so one address can serve many customers.
+Saved addresses and defaults holds stay addresses, the agency contact details and the boarding airport (Bandaranaike International Airport and the agency email to begin with). A row with no address, email or boarding airport in the sheet gets the default, so one address can serve many customers.
 
 In the forms window: Fill again refills the form on screen, Reload reloads it (the filled details are then gone until Fill again), Ctrl+W closes a tab. Up to 20 forms can be open at once.
 

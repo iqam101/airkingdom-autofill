@@ -1,5 +1,6 @@
 // Cleans raw values into one canonical shape and checks a passenger before any form is opened.
 const { FIELDS, AIRPORTS, STATES } = require('./fields');
+const { toBoarding } = require('./airports');
 const { matchDistrict, districtsOf } = require('./places');
 
 // International dialling codes, used to split "+94 77 123 4567" into code and number.
@@ -144,6 +145,7 @@ function clean(raw) {
     if (f.type === 'date') r = toDate(v);
     else if (f.type === 'time') r = toTime(v);
     else if (f.type === 'airport') r = toAirport(v);
+    else if (f.type === 'boarding') r = { value: toBoarding(v) };
     else if (f.key === 'gender') { const s = squash(v); r = !s ? { value: '' } : GENDER[norm(s)] ? { value: GENDER[norm(s)] } : { value: '', bad: s }; }
     else if (f.key === 'addrState') r = toEnum(String(v ?? '').replace(/pondicherry/i, 'Puducherry').replace(/orissa/i, 'Odisha'), STATES);
     else if (f.type === 'enum') r = toEnum(v, f.options);

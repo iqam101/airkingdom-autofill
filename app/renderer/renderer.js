@@ -331,7 +331,7 @@ for (const id of ['empty', 'dropstrip']) {
   $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importFile(); } });
 }
 $('templateBtn').addEventListener('click', async () => { const r = await window.api.template(); if (r && r.error) toast(r.error, true); });
-$('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [], batchId: current }));
+$('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [], batchId: current, email: S.defaults.email, boardingAirport: S.defaults.boardingAirport }));
 $('settingsBtn').addEventListener('click', openSettings);
 $('formsBtn').addEventListener('click', () => window.api.showForms());
 $('updateBtn').addEventListener('click', () => {
@@ -355,6 +355,8 @@ $('tripBtn').addEventListener('click', () => openTrip());
 // One set of flight, stay and contact details for every selected passenger.
 function openTrip(intro) {
   const ids = [...selected];
+  const people = S.passengers.filter((p) => ids.includes(p.id));
+  const start = startValues(people);
   const groups = [...new Set(meta.fields.map((f) => f.group))].filter((g) => g !== 'Passport');
   let html = `<p>${intro ? `${esc(intro)} ` : ''}Fill in what is the same for the ${plural(ids.length, 'selected passenger')} and press Apply. Fields you leave empty here are not changed. Anything that differs for one person can be edited on that row afterwards.</p>
     <div class="box"><b>Presets</b>
@@ -370,8 +372,8 @@ function openTrip(intro) {
     html += '<div class="grid">';
     for (const f of meta.fields.filter((x) => x.group === g && x.type !== 'code')) {
       const wide = f.codeKey || ['addrLine1', 'addrLine2', 'homeAddress', 'email'].includes(f.key);
-      const d = S.defaults[f.key] || '';
-      html += `<div class="field ${wide ? 'wide' : ''}"><label for="t_${f.key}">${esc(f.label)}</label>${inputFor(f, d, 't_', S.defaults)}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
+      const d = start[f.key] || '';
+      html += `<div class="field ${wide ? 'wide' : ''}"><label for="t_${f.key}">${esc(f.label)}</label>${inputFor(f, d, 't_', start)}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`;
     }
     html += '</div></div>';
   }
@@ -379,7 +381,7 @@ function openTrip(intro) {
     '<span class="spacer"></span><button id="tripCancel">Cancel</button><button class="primary" id="tripApply">Apply</button>');
   const def = S.addresses.find((a) => a.id === S.defaults.addressId);
   const setAddr = (a) => { for (const k of meta.addressKeys) $(`t_${k}`).value = a[k] || ''; };
-  if (def) { setAddr(def); $('tripAddr').value = def.id; }
+  if (def && people.every((p) => !p.addrLine1)) { setAddr(def); $('tripAddr').value = def.id; }
   if ($('tripAddr')) $('tripAddr').onchange = () => { const a = S.addresses.find((x) => x.id === $('tripAddr').value); if (a) setAddr(a); };
   const tripValues = () => { const v = {}; for (const f of meta.fields) if (f.group !== 'Passport') v[f.key] = $(`t_${f.key}`).value; return v; };
   const listPresets = (keep) => {
@@ -437,7 +439,8 @@ function needFields(ids) {
 // Opens the panel for these passengers. Returns how many required details are missing.
 function openNeeds(ids, intro) {
   needs = { ids: [...ids], intro };
-  renderNeeds({});
+  const without = S.passengers.filter((p) => ids.includes(p.id) && !p.boardingAirport);
+  renderNeeds({ email: S.defaults.email, boardingAirport: defaultBoarding(without) });
   const list = needFields(needs.ids);
   const required = list.filter((x) => x.f.required).length;
   $('needs').hidden = false;
@@ -576,6 +579,52 @@ function setInput(id, value) {
   el.value = v;
   const yn = el.closest('[data-yn]');
   if (yn) showYesNo(yn);
+  const ba = el.closest('[data-ba]');
+  if (ba) showBoarding(ba);
+}
+
+// Boarding airport: a list, with a box to type any airport that is not on it.
+function showBoarding(ba, typing) {
+  const v = ba.querySelector('[data-ba-value]').value;
+  const other = typing || (v && !meta.boardingAirports.some(([, name]) => name === v));
+  ba.querySelector('[data-ba-pick]').value = other ? '*' : v;
+  ba.querySelector('[data-ba-more]').hidden = !other;
+  ba.querySelector('[data-ba-text]').value = other ? v : '';
+}
+document.addEventListener('change', (e) => {
+  if (!e.target.matches('[data-ba-pick]')) return;
+  const ba = e.target.closest('[data-ba]');
+  const other = e.target.value === '*';
+  ba.querySelector('[data-ba-value]').value = other ? '' : e.target.value;
+  showBoarding(ba, other);
+  if (other) ba.querySelector('[data-ba-text]').focus();
+});
+document.addEventListener('input', (e) => {
+  if (e.target.matches('[data-ba-text]')) e.target.closest('[data-ba]').querySelector('[data-ba-value]').value = e.target.value.trim();
+});
+
+// The default boarding airport, unless one of these people boards in another country.
+function defaultBoarding(people) {
+  const name = S.defaults.boardingAirport || '';
+  const hit = meta.boardingAirports.find((a) => a[1] === name);
+  return hit && people.some((p) => p.boardingCountry && p.boardingCountry !== hit[3]) ? '' : name;
+}
+
+// What the trip dialog starts with: the value these passengers already share, or the saved
+// default when none of them has one. Where they differ it stays empty, so that pressing Apply
+// never replaces somebody's own details with the default.
+function startValues(people) {
+  const v = {};
+  const none = (k) => people.every((p) => !p[k]);
+  const shared = (k) => (people.length && people.every((p) => (p[k] || '') === (people[0][k] || '')) ? people[0][k] || '' : '');
+  v.email = none('email') ? S.defaults.email || '' : shared('email');
+  v.boardingAirport = none('boardingAirport') ? defaultBoarding(people) : shared('boardingAirport');
+  for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
+    const from = none(c) && none(n) ? (k) => S.defaults[k] || '' : shared;
+    v[c] = from(c);
+    v[n] = from(n);
+  }
+  return v;
 }
 
 // Yes/No answers. The answer itself is kept in the hidden box: No, Yes, or the country names.
@@ -633,6 +682,12 @@ function inputFor(f, value, prefix = 'f_', all = {}) {
   }
   if (f.type === 'date') return `<input type="date" id="${id}" value="${v}" max="2099-12-31">`;
   if (f.type === 'time') return `<input type="time" id="${id}" value="${v}" step="900">`;
+  if (f.type === 'boarding') {
+    const other = value && !meta.boardingAirports.some(([, name]) => name === value);
+    const opts = meta.boardingAirports.map(([code, name, city, country]) => `<option value="${esc(name)}" ${name === value ? 'selected' : ''}>${esc(name)} (${code === 'CMB' ? 'BIA' : code}), ${esc(city === country ? city : `${city}, ${country}`)}</option>`).join('');
+    return `<div data-ba><input type="hidden" data-ba-value id="${id}" value="${v}"><select data-ba-pick aria-label="${esc(f.label)}"><option value=""></option>${opts}<option value="*" ${other ? 'selected' : ''}>Other airport (type the name)</option></select>
+      <div class="yn-more" data-ba-more ${other ? '' : 'hidden'}><input type="text" data-ba-text value="${other ? v : ''}" placeholder="Airport name" spellcheck="false" aria-label="Airport name"></div></div>`;
+  }
   if (f.type === 'airport') return `<select id="${id}"><option value=""></option>${meta.airports.map(([c, n]) => `<option value="${c}" ${c === value ? 'selected' : ''}>${esc(n)} (${c})</option>`).join('')}</select>`;
   if (f.type === 'enum') return `<select id="${id}"><option value=""></option>${f.options.map((o) => `<option ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   if (f.key === 'homeAddress') return `<textarea id="${id}" rows="2" maxlength="300">${v}</textarea>`;
@@ -735,6 +790,7 @@ function readSettings() {
   });
   const defaults = {};
   for (const k of meta.contactKeys) defaults[k] = $(`d_${k}`).value;
+  defaults.boardingAirport = $('d_boardingAirport').value;
   defaults.nameOrder = $('d_nameOrder').value;
   defaults.strict = $('d_strict').checked;
   return { addresses, defaults };
@@ -744,12 +800,14 @@ function openSettings() {
   const d = S.defaults;
   const field = (k) => meta.fields.find((f) => f.key === k);
   openDialog('Settings',
-    `<p>When a row in the sheet has no stay address, the default address below is used. When it has no email or phone, the default contact details are used. This is how one address or one agency email can serve many customers.</p>
+    `<p>When a row in the sheet has no stay address, the default address below is used. When it has no email, phone or boarding airport, the defaults below are used. This is how one address or one agency email can serve many customers.</p>
      <div class="group"><h3>Stay addresses in India</h3><div id="addrList">${S.addresses.map((a, i) => addressBlock(a, i, a.id === d.addressId)).join('')}</div>
      <button id="addAddr">Add an address</button></div>
      <div class="group"><h3>Default contact details</h3><div class="grid">
        ${meta.contactKeys.map(field).filter((f) => f.type !== 'code').map((f) => `<div class="field wide"><label for="d_${f.key}">${esc(f.label)}</label>${inputFor(f, d[f.key], 'd_', d)}</div>`).join('')}
      </div></div>
+     <div class="group"><h3>Default boarding airport</h3><div class="field"><label for="d_boardingAirport">Airport the passengers fly from</label>${inputFor(field('boardingAirport'), d.boardingAirport, 'd_')}
+       <span class="hint">Not used for a passenger whose boarding country is a different one.</span></div></div>
      <div class="group"><h3>Name order</h3><div class="field"><label for="d_nameOrder">When the sheet has Surname and Other Name columns, write the full name as</label>
        <select id="d_nameOrder"><option value="surnameFirst">Surname, then other names</option><option value="givenFirst" ${d.nameOrder === 'givenFirst' ? 'selected' : ''}>Other names, then surname</option></select>
        <span class="hint">Applies to sheets imported from now on.</span></div></div>

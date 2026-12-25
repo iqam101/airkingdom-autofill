@@ -42,7 +42,7 @@ const FIELDS = [
   { key: 'arrivalTime', label: 'Arrival Time (IST)', group: 'Trip', site: 'airsuvidha', required: true, type: 'time', aliases: ['arrival time', 'time of arrival', 'eta'] },
   { key: 'departureDate', label: 'Departure Date', group: 'Trip', site: 'airsuvidha', required: true, type: 'date', aliases: ['date of departure', 'departure', 'date of departure from boarding country'] },
   { key: 'boardingCountry', label: 'Boarding Country', group: 'Trip', site: 'airsuvidha', required: true, type: 'country', aliases: ['first country of boarding', 'departure country', 'from country'] },
-  { key: 'boardingAirport', label: 'Boarding Airport', group: 'Trip', site: 'airsuvidha', required: true, aliases: ['airport of first boarding', 'departure airport', 'from airport'] },
+  { key: 'boardingAirport', label: 'Boarding Airport', group: 'Trip', site: 'airsuvidha', required: true, type: 'boarding', aliases: ['airport of first boarding', 'departure airport', 'from airport'], hint: 'When empty, the default from Settings is used' },
   { key: 'arrivalAirport', label: 'Arrival Airport', group: 'Trip', site: 'airsuvidha', required: true, type: 'airport', aliases: ['arrival airport india', 'airport of arrival', 'first international airport of arrival in india', 'to airport', 'destination'], hint: 'Airport code, for example MAA' },
   { key: 'airline', label: 'Airline', group: 'Trip', site: 'airsuvidha', required: true, aliases: ['airline name', 'carrier'] },
   { key: 'flightNo', label: 'Flight Number', group: 'Trip', site: 'airsuvidha', required: true, upper: true, aliases: ['flight', 'flight no', 'flight number arriving to india'] },

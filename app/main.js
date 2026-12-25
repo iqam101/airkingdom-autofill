@@ -6,6 +6,7 @@ const fields = require('./lib/fields');
 const { clean, tidy, validate, ageOn, parseMrz } = require('./lib/validate');
 const { districtLists } = require('./lib/places');
 const { COUNTRIES } = require('./lib/countries');
+const { BOARDING_AIRPORTS, DEFAULT_BOARDING, boardingFits } = require('./lib/airports');
 const { readWorkbook, writeTemplate } = require('./lib/excel');
 const { Forms, MAX_OPEN } = require('./lib/forms');
 
@@ -25,7 +26,7 @@ const testPreset = () => ({
   name: 'Test preset',
   values: {
     purpose: 'TOURIST', arrivalDate: '+2', arrivalTime: '04:30', departureDate: '+2',
-    boardingCountry: 'Sri Lanka', boardingAirport: 'Bandaranaike International', arrivalAirport: 'MAA', airline: 'IndiGo', flightNo: '6E1172',
+    boardingCountry: 'Sri Lanka', boardingAirport: DEFAULT_BOARDING, arrivalAirport: 'MAA', airline: 'IndiGo', flightNo: '6E1172',
     addrLine1: 'Test Hotel', addrLine2: '2nd Street, Kolathur', addrState: 'Tamil Nadu', addrDistrict: 'Chennai', addrPin: '600110', stayType: 'Hotel',
     email: 'test@example.com', mobileCode: '94', mobile: '0770000000', emergencyCode: '91', emergency: '7700000000',
     homeAddress: '12 Test Road, Colombo, Sri Lanka',
@@ -33,7 +34,13 @@ const testPreset = () => ({
   },
 });
 // Each imported sheet is a list (shown as a card). Every passenger belongs to one list.
-let data = { passengers: [], batches: [], addresses: [], defaults: {}, presets: [testPreset()], notices: {} };
+const DEFAULT_EMAIL = 'airkingdom.lanka@gmail.com';
+// Puts the built-in defaults in once. After that the Settings window decides, even when it is emptied.
+function builtInDefaults(d) {
+  if (d.builtIn) return d;
+  return { ...d, email: d.email || DEFAULT_EMAIL, boardingAirport: d.boardingAirport || DEFAULT_BOARDING, builtIn: 1 };
+}
+let data = { passengers: [], batches: [], addresses: [], defaults: builtInDefaults({}), presets: [testPreset()], notices: {} };
 let update = { status: app.isPackaged ? 'idle' : 'dev', version: '', percent: 0, message: '' };
 let forms = null;
 
@@ -45,7 +52,7 @@ function load() {
     const buf = fs.readFileSync(dataFile());
     const text = buf.subarray(0, 4).toString() === 'ENC1' ? safeStorage.decryptString(buf.subarray(4)) : buf.toString('utf8');
     const parsed = JSON.parse(text);
-    data = { passengers: parsed.passengers || [], batches: parsed.batches || [], addresses: parsed.addresses || [], defaults: parsed.defaults || {}, presets: parsed.presets || [testPreset()], notices: parsed.notices || {} };
+    data = { passengers: parsed.passengers || [], batches: parsed.batches || [], addresses: parsed.addresses || [], defaults: builtInDefaults(parsed.defaults || {}), presets: parsed.presets || [testPreset()], notices: parsed.notices || {} };
   } catch { /* first run or unreadable file: start empty */ }
   // Passengers saved by versions before lists existed go into one list of their own.
   const loose = data.passengers.filter((p) => !data.batches.some((b) => b.id === p.batchId));
@@ -98,6 +105,7 @@ function applyDefaults(p) {
   if (!p.mobile && !p.mobileCode && d.mobile) { p.mobile = d.mobile; p.mobileCode = d.mobileCode || ''; contact = true; }
   if (!p.emergency && !p.emergencyCode && d.emergency) { p.emergency = d.emergency; p.emergencyCode = d.emergencyCode || ''; contact = true; }
   if (contact) used.push('default contact details');
+  if (!p.boardingAirport && d.boardingAirport && boardingFits(d.boardingAirport, p.boardingCountry)) { p.boardingAirport = d.boardingAirport; used.push('default boarding airport'); }
   p.defaultsUsed = used;
   return p;
 }
@@ -274,7 +282,7 @@ function importRows(result, batchId) {
 
 ipcMain.handle('meta', () => ({
   fields: fields.FIELDS, airports: fields.AIRPORTS, addressKeys: fields.ADDRESS_KEYS, contactKeys: fields.CONTACT_DEFAULT_KEYS, siteNames: SITE_NAMES, maxTabs: MAX_OPEN,
-  districts: districtLists(fields.STATES), groupMax: GROUP_MAX, groupKeys: GROUP_KEYS, countries: COUNTRIES,
+  districts: districtLists(fields.STATES), groupMax: GROUP_MAX, groupKeys: GROUP_KEYS, countries: COUNTRIES, boardingAirports: BOARDING_AIRPORTS,
 }));
 ipcMain.handle('state', () => view());
 
@@ -411,7 +419,8 @@ ipcMain.handle('saveSettings', (_e, s) => {
   data.addresses = (s.addresses || []).map(cleanAddr);
   const c = clean(s.defaults || {});
   data.defaults = { addressId: data.addresses.some((a) => a.id === s.defaults.addressId) ? s.defaults.addressId : '' };
-  for (const k of fields.CONTACT_DEFAULT_KEYS) data.defaults[k] = c[k];
+  for (const k of [...fields.CONTACT_DEFAULT_KEYS, 'boardingAirport']) data.defaults[k] = c[k];
+  data.defaults.builtIn = 1;
   data.defaults.nameOrder = s.defaults.nameOrder === 'givenFirst' ? 'givenFirst' : 'surnameFirst';
   data.defaults.strict = !!s.defaults.strict;
   changed();
