@@ -60,9 +60,9 @@ const FIELDS = [
 
   { key: 'email', label: 'Email', group: 'Contact', site: 'both', required: true, aliases: ['email id', 'email address', 'e mail'] },
   { key: 'mobileCode', label: 'Mobile Country Code', group: 'Contact', site: 'both', required: true, type: 'code', aliases: ['isd', 'isd code', 'country code', 'mobile code'], hint: 'Digits only, for example 94' },
-  { key: 'mobile', label: 'Mobile Number', group: 'Contact', site: 'both', required: true, codeKey: 'mobileCode', aliases: ['mobile', 'phone', 'contact number', 'telephone'] },
+  { key: 'mobile', label: 'Mobile Number', group: 'Contact', site: 'both', required: true, codeKey: 'mobileCode', aliases: ['mobile', 'phone', 'contact number', 'telephone', 'mobile no', 'phone no', 'phone number', 'contact no', 'contact', 'tel', 'tel no', 'telephone no', 'telephone number', 'cell', 'cell no', 'whatsapp', 'whatsapp no', 'whatsapp number', 'mobile phone', 'mobile 1', 'phone 1'] },
   { key: 'emergencyCode', label: 'Emergency Country Code', group: 'Contact', site: 'earrival', required: true, type: 'code', aliases: ['emergency code', 'emergency isd'] },
-  { key: 'emergency', label: 'Emergency Number', group: 'Contact', site: 'earrival', required: true, codeKey: 'emergencyCode', aliases: ['emergency contact', 'emergency contact number'] },
+  { key: 'emergency', label: 'Emergency Number', group: 'Contact', site: 'earrival', required: true, codeKey: 'emergencyCode', aliases: ['emergency contact', 'emergency contact number', 'emergency no', 'emergency contact no', 'emergency phone', 'emergency phone number', 'emergency mobile', 'mobile 2', 'phone 2', 'phone number 2', 'mobile number 2', 'second phone number', 'alternate number', 'alternative number'] },
   { key: 'homeAddress', label: 'Home Address', group: 'Contact', site: 'airsuvidha', required: true, aliases: ['permanent address', 'permanent home address', 'address abroad', 'home country address'], hint: 'Permanent address in the home country' },
 
   { key: 'countriesVisited', label: 'Countries Visited (Last 6 Days)', group: 'Declarations', site: 'earrival', declaration: true, type: 'yesno', details: 'countries', aliases: ['countries visited', 'countries visited in last six days'], hint: 'No, or the country names' },

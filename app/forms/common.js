@@ -169,17 +169,21 @@
       setNative(el, v);
       blur(el);
       await sleep(60);
-      this.add(label, v, 'pending', opts.note, () => ({ actual: el.value, ok: norm(el.value) === norm(v) }));
+      this.add(label, v, 'pending', opts.note, () => ({ actual: el.value, ok: el.isConnected && norm(el.value) === norm(v) }))
+        .redo = async () => { if (el.isConnected) { setNative(el, v); blur(el); await sleep(120); } };
       return true;
     }
 
     async select(label, sel, value, opts = {}) {
       if (blank(value)) { if (opts.required) this.manual(label, 'No value in the sheet'); return false; }
       if (!sel) { this.add(label, value, 'missing', 'Field not found on the page'); return false; }
-      if (opts.waitOptions) await waitFor(() => !sel.disabled && realOptions(sel).length > 0, opts.waitOptions);
+      // The sites load their lists after the page appears, so wait for the wanted entry itself.
+      const find = () => {
+        const list = realOptions(sel);
+        return bestMatch(list.map((o) => ({ text: o.text, o })).concat(list.map((o) => ({ text: o.value, o }))), value);
+      };
+      const hit = await waitFor(() => !sel.disabled && find(), opts.waitOptions || 1500);
       const options = realOptions(sel);
-      const cands = options.map((o) => ({ text: o.text, o })).concat(options.map((o) => ({ text: o.value, o })));
-      const hit = bestMatch(cands, value);
       if (!hit) {
         this.add(label, value, 'mismatch', options.length ? 'No matching option in the list' : 'The list did not load');
         return false;
@@ -192,8 +196,8 @@
       const wantText = hit.o.text.trim();
       this.add(label, wantText, 'pending', opts.note, () => ({
         actual: sel.selectedOptions[0] ? sel.selectedOptions[0].text.trim() : '',
-        ok: sel.value === wantValue,
-      }));
+        ok: sel.isConnected && sel.value === wantValue,
+      })).redo = async () => { if (sel.isConnected && [...sel.options].some((o) => o.value === wantValue)) { setNative(sel, wantValue); blur(sel); await sleep(250); } };
       return true;
     }
 
@@ -203,6 +207,22 @@
       await sleep(80);
       this.add(label, shownAs, 'pending', '', () => ({ actual: input.checked ? shownAs : 'not selected', ok: input.checked }));
       return true;
+    }
+
+    // Looks at the page again after it has settled and types anything it dropped once more.
+    // Goes in form order, as a state has to be right before its district can be.
+    async repair() {
+      for (let round = 0; round < 3; round++) {
+        await sleep(500);
+        let again = 0;
+        for (const it of this.items) {
+          if (!it.redo || !it.check) continue;
+          let ok = false;
+          try { ok = it.check().ok; } catch { /* field gone */ }
+          if (!ok) { await it.redo(); again += 1; }
+        }
+        if (!again) return;
+      }
     }
 
     // Re-reads every field from the page after all filling is finished.

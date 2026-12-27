@@ -9,6 +9,7 @@ const { COUNTRIES } = require('./lib/countries');
 const { BOARDING_AIRPORTS, DEFAULT_BOARDING, boardingFits } = require('./lib/airports');
 const { readWorkbook, writeTemplate } = require('./lib/excel');
 const { Forms, MAX_OPEN } = require('./lib/forms');
+const { groupPeople } = require('./renderer/groups');
 
 // Lets a test run keep its data away from the real customer file.
 if (process.env.AK_USER_DATA) app.setPath('userData', process.env.AK_USER_DATA);
@@ -25,7 +26,7 @@ const testPreset = () => ({
   id: 'test',
   name: 'Test preset',
   values: {
-    purpose: 'TOURIST', arrivalDate: '+2', arrivalTime: '04:30', departureDate: '+2',
+    purpose: 'PILGRIMAGE', arrivalDate: '+2', arrivalTime: '04:30', departureDate: '+2',
     boardingCountry: 'Sri Lanka', boardingAirport: DEFAULT_BOARDING, arrivalAirport: 'MAA', airline: 'IndiGo', flightNo: '6E1172',
     addrLine1: 'Test Hotel', addrLine2: '2nd Street, Kolathur', addrState: 'Tamil Nadu', addrDistrict: 'Chennai', addrPin: '600110', stayType: 'Hotel',
     email: 'test@example.com', mobileCode: '94', mobile: '0770000000', emergencyCode: '91', emergency: '7700000000',
@@ -37,8 +38,12 @@ const testPreset = () => ({
 const DEFAULT_EMAIL = 'airkingdom.lanka@gmail.com';
 // Puts the built-in defaults in once. After that the Settings window decides, even when it is emptied.
 function builtInDefaults(d) {
-  if (d.builtIn) return d;
-  return { ...d, email: d.email || DEFAULT_EMAIL, boardingAirport: d.boardingAirport || DEFAULT_BOARDING, builtIn: 1 };
+  const had = d.builtIn || 0;
+  const out = { ...d };
+  if (had < 1) { out.email = d.email || DEFAULT_EMAIL; out.boardingAirport = d.boardingAirport || DEFAULT_BOARDING; }
+  if (had < 2) out.purpose = d.purpose || 'PILGRIMAGE';
+  out.builtIn = Math.max(had, 2);
+  return out;
 }
 let data = { passengers: [], batches: [], addresses: [], defaults: builtInDefaults({}), presets: [testPreset()], notices: {} };
 let update = { status: app.isPackaged ? 'idle' : 'dev', version: '', percent: 0, message: '' };
@@ -54,6 +59,8 @@ function load() {
     const parsed = JSON.parse(text);
     data = { passengers: parsed.passengers || [], batches: parsed.batches || [], addresses: parsed.addresses || [], defaults: builtInDefaults(parsed.defaults || {}), presets: parsed.presets || [testPreset()], notices: parsed.notices || {} };
   } catch { /* first run or unreadable file: start empty */ }
+  // Phone numbers saved by earlier versions may still lack their country code.
+  data.passengers.forEach(tidy);
   // Passengers saved by versions before lists existed go into one list of their own.
   const loose = data.passengers.filter((p) => !data.batches.some((b) => b.id === p.batchId));
   if (loose.length) {
@@ -102,10 +109,11 @@ function applyDefaults(p) {
   const d = data.defaults;
   let contact = false;
   if (!p.email && d.email) { p.email = d.email; contact = true; }
-  if (!p.mobile && !p.mobileCode && d.mobile) { p.mobile = d.mobile; p.mobileCode = d.mobileCode || ''; contact = true; }
-  if (!p.emergency && !p.emergencyCode && d.emergency) { p.emergency = d.emergency; p.emergencyCode = d.emergencyCode || ''; contact = true; }
+  if (!p.mobile && !(p._bad && p._bad.mobile) && d.mobile) { p.mobile = d.mobile; p.mobileCode = d.mobileCode || ''; contact = true; }
+  if (!p.emergency && !(p._bad && p._bad.emergency) && d.emergency) { p.emergency = d.emergency; p.emergencyCode = d.emergencyCode || ''; contact = true; }
   if (contact) used.push('default contact details');
   if (!p.boardingAirport && d.boardingAirport && boardingFits(d.boardingAirport, p.boardingCountry)) { p.boardingAirport = d.boardingAirport; used.push('default boarding airport'); }
+  if (!p.purpose && d.purpose && !(p._bad && p._bad.purpose)) { p.purpose = d.purpose; used.push('default purpose'); }
   p.defaultsUsed = used;
   return p;
 }
@@ -183,13 +191,14 @@ const newId = () => crypto.randomBytes(6).toString('hex');
 // passenger and 4 members, checked December 2026). The e-Arrival Card would take 6, but the
 // office works in fives.
 const GROUP_MAX = { earrival: 5, airsuvidha: 5 };
-// Forms are filled up in list order, whether or not people are one family. Only what the
-// form asks once for everybody keeps people apart: the arrival date on the e-Arrival Card,
-// and the arrival date and flight on Air Suvidha.
+// Forms are filled up in list order, whether or not people are one family (renderer/groups.js).
+// Only what the form asks once for everybody keeps people apart: the arrival date on the
+// e-Arrival Card, and the arrival date and flight on Air Suvidha.
 const GROUP_KEYS = { earrival: ['arrivalDate'], airsuvidha: ['arrivalDate', 'flightNo'] };
-const CONTACT_PAIRS = [['email'], ['mobile', 'mobileCode'], ['emergency', 'emergencyCode']];
-// One form carries one set of contact details. When the main passenger has none, the
-// first person on the same form who has them lends theirs.
+const CONTACT_PAIRS = [['email'], ['mobile', 'mobileCode'], ['emergency', 'emergencyCode'],
+  ['arrivalDate'], ['flightNo', 'airline'], ['airline'], ['arrivalAirport'], ['arrivalTime'], ['departureDate']];
+// One form carries one set of contact and flight details. When the main passenger has none,
+// the first person on the same form who has them lends theirs.
 function withGroupContact(main, rest) {
   for (const [key, ...more] of CONTACT_PAIRS) {
     if (main[key]) continue;
@@ -198,18 +207,7 @@ function withGroupContact(main, rest) {
   }
   return main;
 }
-function groupsOf(people, site) {
-  const max = GROUP_MAX[site];
-  const keyed = new Map();
-  for (const p of people) {
-    const key = [p.batchId, ...GROUP_KEYS[site].map((k) => p[k] || '')].join('|');
-    if (!keyed.has(key)) keyed.set(key, []);
-    keyed.get(key).push(p);
-  }
-  const out = [];
-  for (const list of keyed.values()) for (let i = 0; i < list.length; i += max) out.push(list.slice(i, i + max));
-  return out;
-}
+const groupsOf = (people, site) => groupPeople(people, GROUP_KEYS[site], GROUP_MAX[site]);
 const jobIds = (jobId) => String(jobId || '').split(':')[1].split('+');
 
 function onFormJob(msg) {
@@ -419,8 +417,8 @@ ipcMain.handle('saveSettings', (_e, s) => {
   data.addresses = (s.addresses || []).map(cleanAddr);
   const c = clean(s.defaults || {});
   data.defaults = { addressId: data.addresses.some((a) => a.id === s.defaults.addressId) ? s.defaults.addressId : '' };
-  for (const k of [...fields.CONTACT_DEFAULT_KEYS, 'boardingAirport']) data.defaults[k] = c[k];
-  data.defaults.builtIn = 1;
+  for (const k of [...fields.CONTACT_DEFAULT_KEYS, 'boardingAirport', 'purpose']) data.defaults[k] = c[k];
+  data.defaults.builtIn = 2;
   data.defaults.nameOrder = s.defaults.nameOrder === 'givenFirst' ? 'givenFirst' : 'surnameFirst';
   data.defaults.strict = !!s.defaults.strict;
   changed();

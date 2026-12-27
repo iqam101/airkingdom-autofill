@@ -1,6 +1,7 @@
 // Cleans raw values into one canonical shape and checks a passenger before any form is opened.
 const { FIELDS, AIRPORTS, STATES } = require('./fields');
 const { toBoarding } = require('./airports');
+const { COUNTRIES } = require('./countries');
 const { matchDistrict, districtsOf } = require('./places');
 
 // International dialling codes, used to split "+94 77 123 4567" into code and number.
@@ -16,11 +17,13 @@ const CALLING_CODES = new Set(('1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46
 // only used to recognise a code typed at the start of a long number without "+" or "00",
 // which is what Excel leaves when it stores +94771234567 as a number.
 function splitPhone(codeRaw, numRaw, hints = []) {
-  let code = String(codeRaw ?? '').replace(/\D/g, '').replace(/^0+/, '');
-  let raw = String(numRaw ?? '').trim();
+  const codeText = phoneText(codeRaw);
+  let code = codeText.replace(/\D/g, '').replace(/^0+/, '') || codeOf(codeText);
+  let raw = phoneText(numRaw);
   // Two numbers in one cell: the first one is used.
-  const first = raw.split(/\s*(?:\/|,|;|\n|\bor\b)\s*/i)[0];
+  const first = raw.split(/\s*(?:\/|,|;|\n|&|\||\bor\b|\band\b)\s*/i)[0];
   if (first !== raw && first.replace(/\D/g, '').length >= 7) raw = first;
+  if (raw.replace(/\D/g, '').length > 15) raw = (/^\+?[\d-]{7,15}(?=\s)/.exec(raw) || [raw])[0];
   let num = raw.replace(/\D/g, '');
   if (!num) return { code, num };
   const intl = /^\D*\+/.test(raw) ? num : /^00/.test(num) ? num.slice(2) : '';
@@ -35,18 +38,43 @@ function splitPhone(codeRaw, numRaw, hints = []) {
     const hint = hints.find((h) => h && num.startsWith(h) && num.length - h.length >= 7);
     if (hint) { code = hint; num = num.slice(hint.length); }
   }
+  if (!code) code = localCode(num, hints);
   if (code && code !== '39' && /^0\d{6,}$/.test(num)) num = num.slice(1);
   return { code, num };
 }
 
-// Calling codes of the countries most passengers come from, for the hints above.
-const COUNTRY_CODE = {
-  'SRI LANKA': '94', INDIA: '91', MALDIVES: '960', BANGLADESH: '880', PAKISTAN: '92', NEPAL: '977', 'UNITED KINGDOM': '44', 'UNITED STATES': '1',
-  'UNITED STATES OF AMERICA': '1', CANADA: '1', AUSTRALIA: '61', 'NEW ZEALAND': '64', GERMANY: '49', FRANCE: '33', ITALY: '39', SWITZERLAND: '41',
-  NETHERLANDS: '31', NORWAY: '47', SWEDEN: '46', DENMARK: '45', MALAYSIA: '60', SINGAPORE: '65', CHINA: '86', JAPAN: '81', THAILAND: '66',
-  'UNITED ARAB EMIRATES': '971', QATAR: '974', 'SAUDI ARABIA': '966', KUWAIT: '965', OMAN: '968', BAHRAIN: '973', 'SOUTH AFRICA': '27', RUSSIA: '7',
-};
-const phoneHints = (p) => [...new Set([p.nationality, p.boardingCountry].map((c) => COUNTRY_CODE[String(c ?? '').toUpperCase().replace(/[^A-Z]+/g, ' ').trim()]).filter(Boolean))];
+// The country code of a number written the way it is dialled at home. Sri Lankan numbers
+// have 9 digits after the 0 and Indian mobiles have 10 starting with 6 to 9, so the two
+// cannot be mixed up. Anything else is only recognised by its leading 0.
+function localCode(num, hints) {
+  const home = hints[0] || '94'; // the office's own country when nothing else is known
+  if ((hints.includes('94') || home === '94') && /^0?[1-9]\d{8}$/.test(num) && (home === '94' || /^0?7/.test(num))) return '94';
+  if ((home === '94' || home === '91') && /^0?[6-9]\d{9}$/.test(num)) return '91';
+  return hints[0] && home !== '94' && home !== '91' && /^0[1-9]\d{6,}$/.test(num) ? home : '';
+}
+
+// Excel can hand a number over as 94771234567.0 or 9.4771234567E+10.
+function phoneText(v) {
+  const s = String(v ?? '').trim();
+  if (/^\d+\.0+$/.test(s)) return s.replace(/\.0+$/, '');
+  if (/^\d(\.\d+)?E\+?\d+$/i.test(s)) return phoneLost(s) ? '' : Number(s).toFixed(0);
+  return s;
+}
+// 9.47712E+10 has lost its last digits, so the real number cannot be known.
+function phoneLost(v) {
+  const m = /^\d(?:\.(\d+))?E\+?(\d+)$/i.exec(String(v ?? '').trim());
+  return !!m && (m[1] || '').length < +m[2] - 1;
+}
+
+// Calling codes, to read a code written as a country name and for the hints above.
+function codeOf(country) {
+  if (!country) return '';
+  const name = toCountry(country).value;
+  const hit = COUNTRIES.find((c) => c[0] === name);
+  return hit ? hit[1] : OTHER_NAMES[norm(name)] || '';
+}
+const OTHER_NAMES = { 'UNITED STATES OF AMERICA': '1', USA: '1', US: '1', UK: '44', UAE: '971' };
+const phoneHints = (p) => [...new Set([p.nationality, p.boardingCountry].map(codeOf).filter(Boolean))];
 
 const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -125,6 +153,26 @@ const DEMONYMS = {
   'NEW ZEALANDER': 'New Zealand', 'SOUTH AFRICAN': 'South Africa', RUSSIAN: 'Russia', QATARI: 'Qatar', SAUDI: 'Saudi Arabia', KUWAITI: 'Kuwait', OMANI: 'Oman',
 };
 
+// Any usual way of writing a country becomes the name the lists use. Text that is not
+// recognised is kept, so it can be seen and corrected.
+const SRI_LANKA = /^(SL|LK|LKA|CEYLON|SRI? ?LANK?[AE]N?|SRI ?LANKAN? (MOOR|TAMIL|MUSLIM|SINHALA|SINHALESE)|SHRI ?LANKAN?|DEMOCRATIC SOCIALIST REPUBLIC OF SRI ?LANKA)$/;
+function toCountry(v) {
+  const s = squash(v);
+  if (!s) return { value: '' };
+  const n = norm(s.replace(/\(.*?\)/g, ' ')) || norm(s);
+  if (SRI_LANKA.test(n)) return { value: 'Sri Lanka' };
+  const hit = COUNTRIES.find(([name]) => norm(name) === norm(s)) || COUNTRIES.find(([name]) => norm(name) === n);
+  return { value: hit ? hit[0] : DEMONYMS[n] || s };
+}
+
+// Sheets spell the purpose in many ways ("Piligrimage", "Hajj", "Tourism").
+function toPurpose(v, options) {
+  const n = norm(v);
+  if (/^P[IE]+L.*[GJ]|HAJJ?\b|UMRAH?\b|ZIY?ARA|RELIGIOUS|TEMPLE/.test(n)) return { value: 'PILGRIMAGE' };
+  if (/^(TOUR|TOURISM|TOURISTIC|HOLIDAYS?|VACATION|LEISURE|SIGHT ?SEEING)\b/.test(n)) return { value: 'TOURIST' };
+  return toEnum(v, options);
+}
+
 // "None", "Nil" and the like all mean No. Anything else, such as country names, is kept.
 function toYesNo(v) {
   const s = squash(v);
@@ -148,6 +196,8 @@ function clean(raw) {
     else if (f.type === 'boarding') r = { value: toBoarding(v) };
     else if (f.key === 'gender') { const s = squash(v); r = !s ? { value: '' } : GENDER[norm(s)] ? { value: GENDER[norm(s)] } : { value: '', bad: s }; }
     else if (f.key === 'addrState') r = toEnum(String(v ?? '').replace(/pondicherry/i, 'Puducherry').replace(/orissa/i, 'Odisha'), STATES);
+    else if (f.key === 'purpose') r = toPurpose(v, f.options);
+    else if (f.type === 'country') r = toCountry(v);
     else if (f.type === 'enum') r = toEnum(v, f.options);
     else if (f.type === 'yesno') r = toYesNo(v);
     else r = { value: squash(v) };
@@ -157,7 +207,6 @@ function clean(raw) {
     if (['mobileCode', 'emergencyCode', 'addrPin'].includes(f.key)) val = val.replace(/\D/g, '');
     if (['mobile', 'emergency'].includes(f.key)) val = val.replace(/[^\d]/g, '');
     if (f.key === 'email') val = val.toLowerCase();
-    if (f.key === 'nationality' && DEMONYMS[norm(val)]) val = DEMONYMS[norm(val)];
     out[f.key] = val;
     if (r.bad) out._bad[f.key] = r.bad;
   }
@@ -165,6 +214,7 @@ function clean(raw) {
     const s = splitPhone(raw[c], raw[n], phoneHints(out));
     out[c] = s.code;
     out[n] = s.num;
+    if (phoneLost(raw[n])) out._bad[n] = String(raw[n]).trim();
   }
   return tidy(out);
 }
@@ -240,6 +290,9 @@ function validate(p, all = []) {
   if (p.mobile && !/^\d{6,15}$/.test(p.mobile)) add('mobile', 'error', 'Mobile number should be 6 to 15 digits');
   if (p.mobile && !p.mobileCode && p.mobile.length >= 11) add('mobile', 'warning', 'The mobile number looks as if it starts with a country code. Type it with a + in front (+94 77...) or put the code in Mobile Country Code');
   if (p.mobileCode === '91' && p.mobile && !/^[6-9]\d{9}$/.test(p.mobile)) add('mobile', 'error', 'Indian mobile numbers have 10 digits and start with 6, 7, 8 or 9');
+  for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
+    if (p[c] === '94' && p[n] && !/^[1-9]\d{8}$/.test(p[n])) add(n, 'warning', 'Sri Lankan numbers have 9 digits after +94. Check this number');
+  }
   if (p.emergency && !/^\d{6,15}$/.test(p.emergency)) add('emergency', 'error', 'Emergency number should be 6 to 15 digits');
   if (p.addrState && p.addrDistrict && districtsOf(p.addrState).length && !matchDistrict(p.addrState, p.addrDistrict)) {
     add('addrDistrict', 'warning', `"${p.addrDistrict}" is not a district of ${p.addrState} on the forms. Choose one from the list, for example the district the town is in`);

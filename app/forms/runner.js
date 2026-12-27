@@ -8,6 +8,10 @@
   const filler = AK.fillers[site];
   let current = null; // { job, run, done:Set, token }
 
+  // The site's own country and purpose lists arrive after the page, sometimes much later.
+  const LISTS_WAIT = 75000;
+  const listsReady = async (ms) => !filler.ready || !!await AK.waitFor(() => { try { return filler.ready(); } catch { return null; } }, ms, 300);
+
   function publish(state) {
     const summary = state.run.verify();
     const p = state.job.passenger;
@@ -73,13 +77,23 @@
     current = state;
     AK.panel(`${filler.title}: filling`, null, 'Please wait. Do not type in the form until this finishes.');
 
-    const first = await AK.waitFor(() => { try { return filler.steps[0].present(); } catch { return null; } }, 20000, 250);
+    const first = await AK.waitFor(() => { try { return filler.steps[0].present(); } catch { return null; } }, 60000, 250);
     if (current !== state) return null;
     if (!first) {
       state.run.add(filler.title, '', 'missing', 'The form did not load. Reload the page, then use Fill again.');
       return publish(state);
     }
+    // Filling before the site's own lists have arrived would leave nationality and purpose
+    // empty, so wait for them. If they never come, the app loads the page once more.
+    if (!await listsReady(job.lastTry ? 1000 : LISTS_WAIT)) {
+      if (current !== state) return null;
+      if (!job.lastTry) return { retry: true };
+      state.run.add('Lists from the website', '', 'missing', 'The website did not send its country and purpose lists. Press Reload, then Fill, when the site is working again.');
+    }
+    if (current !== state) return null;
     await fillPresentSteps(state);
+    if (current !== state) return null;
+    await state.run.repair();
     if (current !== state) return null;
     const summary = publish(state);
 
@@ -91,6 +105,7 @@
         state.busy = true;
         try {
           const filled = await fillPresentSteps(state);
+          if (filled) await state.run.repair();
           const advanced = await tryAdvance(state);
           if (current === state && (filled || advanced)) publish(state);
         } finally { state.busy = false; }
@@ -103,10 +118,11 @@
   AKHost.onFill((job) => {
     if (!job || job.site !== site) return;
     start(job).then(
-      (summary) => AKHost.send({ type: 'fillDone', jobId: job.jobId, ok: true, summary }),
+      (r) => AKHost.send(r && r.retry ? { type: 'fillDone', jobId: job.jobId, ok: false, retry: true } : { type: 'fillDone', jobId: job.jobId, ok: true, summary: r }),
       (e) => AKHost.send({ type: 'fillDone', jobId: job.jobId, ok: false, error: String(e && e.message ? e.message : e) }),
     );
   });
 
-  AKHost.send({ type: 'pageReady', site });
+  // Every tab waits for its own lists here, side by side, and only then joins the queue.
+  listsReady(LISTS_WAIT).then((lists) => AKHost.send({ type: 'pageReady', site, lists }));
 })();

@@ -23,7 +23,8 @@ if (site) {
     if (site === 'airsuvidha') require('./airsuvidha.js'); else require('./earrival.js');
     require('./runner.js');
   };
-  // Starts once the page has fully loaded, like a Chrome extension at document_idle.
-  if (document.readyState === 'complete') startUp();
-  else window.addEventListener('load', startUp, { once: true });
+  // Starts as soon as the page's own script has run. The runner then waits for the form and
+  // its lists, so a slow picture or font does not hold anything up.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startUp, { once: true });
+  else startUp();
 }

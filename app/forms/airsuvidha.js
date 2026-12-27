@@ -17,7 +17,7 @@
   async function pick(run, label, input, value, opts = {}) {
     if (blank(value)) { if (opts.required) run.manual(label, 'No value in the sheet'); return false; }
     if (!input) { run.add(label, value, 'missing', 'Field not found on the page'); return false; }
-    await waitFor(() => !input.disabled, 6000);
+    await waitFor(() => !input.disabled, 25000);
     const wrap = input.closest('.searchable-select') || input.parentElement;
     const options = () => [...wrap.querySelectorAll('[role=option]')];
     const open = async () => {
@@ -25,7 +25,8 @@
       setNative(input, '');
       if (!options().length) { setNative(input, String(value).trim().slice(0, 2)); await sleep(350); }
       if (!options().length) { input.click(); await sleep(350); }
-      return waitFor(() => (options().length ? options() : null), 3000);
+      // The list may still be on its way from the site.
+      return waitFor(() => { if (options().length) return options(); if (input.value) setNative(input, ''); return null; }, 20000, 400);
     };
     let opt = await open();
     let hit = opt && bestMatch(opt.map((o) => ({ text: o.innerText, o })), value);
@@ -101,7 +102,7 @@
     for (let i = 0; i < Math.min(list.length, 4); i++) {
       const m = list[i];
       const label = `Family member ${i + 1}`;
-      for (let attempt = 0; attempt < 2 && !byId(`cx${n}n`); attempt++) {
+      for (let attempt = 0; attempt < 4 && !byId(`cx${n}n`); attempt++) {
         const add = await waitFor(() => { const b = byId('btn-add-copax'); return b && !b.disabled ? b : null; }, 3000);
         if (!add) break;
         add.click();
@@ -110,7 +111,7 @@
       if (!byId(`cx${n}n`)) { run.add(`${label}: ${m.fullName}`, m.passportNo, 'missing', 'The form did not add another family member. Add this person by hand.'); continue; }
       await run.text(`${label}: full name`, byId(`cx${n}n`), m.fullName, { required: true });
       await run.text(`${label}: passport number`, byId(`cx${n}p`), m.passportNo, { required: true });
-      await run.select(`${label}: nationality`, byId(`cx${n}nat`), m.nationality, { required: true, waitOptions: 8000 });
+      await run.select(`${label}: nationality`, byId(`cx${n}nat`), m.nationality, { required: true, waitOptions: 20000 });
       const sex = { M: 'Male', F: 'Female', O: 'Other' }[String(m.gender || '').trim().toUpperCase()[0]] || m.gender;
       await run.select(`${label}: gender`, byId(`cx${n}sex`), sex, { required: true });
       await run.text(`${label}: age`, byId(`cx${n}age`), m.age, { required: true });
@@ -123,13 +124,15 @@
       else run.manual(elabel, `Sheet says "${m.ebolaCountries}". Select the countries and enter the visit dates by hand.`);
       n += 1;
     }
+    const names = () => [byId('f-name'), ...[1, 2, 3, 4].map((k) => byId(`cx${k}n`))].filter((el) => el && el.value.trim()).length;
+    run.add('People on this form', String(list.length + 1), 'pending', '', () => ({ actual: String(names()), ok: names() === list.length + 1 }));
     if (list.length > 4) run.add('More family members', `${list.length - 4} more`, 'mismatch', 'The form takes 4 family members. Fill a separate form for the rest.');
   }
 
   async function ebola(run, value) {
     const label = 'Ebola-affected countries (last 21 days)';
     const find = () => ebolaBoxes(document.querySelector('main') || document).filter((x) => !inMember(x.b));
-    const boxes = blank(value) ? find() : (await waitFor(() => { const f = find(); return f.length ? f : null; }, 8000)) || [];
+    const boxes = blank(value) ? find() : (await waitFor(() => { const f = find(); return f.length ? f : null; }, 25000)) || [];
     if (blank(value)) { run.manual(label, 'No answer in the sheet. Select the countries or "None".'); return; }
     if (!boxes.length) { run.add(label, value, 'missing', 'Options not found on the page'); return; }
     if (isNone(value)) { await run.radio(label, boxes.find((x) => x.n === 'NONE').b, 'None'); return; }
@@ -141,7 +144,8 @@
     if (blank(code)) { run.manual(label, 'No value in the sheet. The form shows +91 (India) until you choose the right code.'); return; }
     if (!button) { run.add(label, want, 'missing', 'Field not found on the page'); return; }
     const shown = () => (button.querySelector('.mobile-isd-select__code') || button).innerText.trim().split('\n')[0];
-    if (shown() !== want) {
+    const choose = async () => {
+      if (shown() === want) return;
       button.click();
       const opts = await waitFor(() => {
         const o = [...button.parentElement.querySelectorAll('[role=option]')];
@@ -149,16 +153,20 @@
       }, 3000);
       const hit = opts && opts.find((o) => o.innerText.replace(/\s+/g, ' ').trim().endsWith(' ' + want));
       if (hit) { hit.click(); await sleep(300); } else if (button.getAttribute('aria-expanded') === 'true') button.click();
-    }
-    run.add(label, want, 'pending', '', () => ({ actual: shown(), ok: shown() === want }));
+    };
+    await choose();
+    run.add(label, want, 'pending', '', () => ({ actual: shown(), ok: shown() === want })).redo = choose;
   }
+
+  // Until the site's country list arrives, the nationality box offers India alone.
+  const countriesLoaded = () => byId('f-nat') && AK.realOptions(byId('f-nat')).length > 5;
 
   async function step1(p, run) {
     const radioByLabel = (name, text) =>
       [...document.querySelectorAll(`main input[type=radio][name="${name}"]`)].find((r) => firstLine(labelOf(r)) === text);
 
     // The site fetches its country lists after the page appears; wait for them.
-    await waitFor(() => byId('f-nat') && AK.realOptions(byId('f-nat')).length > 1, 15000);
+    await waitFor(countriesLoaded, 15000);
     const family = (p.members || []).length > 0;
     if (family) await run.radio('Travelling as', byId('travel-mode-family'), 'Family');
     else await run.radio('Travelling as', byId('travel-mode-individual'), 'Individual');
@@ -166,7 +174,7 @@
     const sex = { M: 'Male', F: 'Female', O: 'Other' }[String(p.gender || '').trim().toUpperCase()[0]] || p.gender;
     await run.select('Gender', byId('f-sex'), sex, { required: true });
     await run.text('Age', byId('f-age'), p.age, { required: true });
-    await run.select('Nationality', byId('f-nat'), p.nationality, { required: true, waitOptions: 8000 });
+    await run.select('Nationality', byId('f-nat'), p.nationality, { required: true, waitOptions: 20000 });
     await run.text('Passport number', byId('f-pass'), p.passportNo, { required: true });
     await ebola(run, p.ebolaCountries);
     if (family) await familyMembers(run, p.members);
@@ -176,7 +184,7 @@
     } else {
       run.manual('Journey to India', `Sheet says "${p.journey}". Select the transit option and enter the stopovers by hand.`);
     }
-    await run.select('First country of boarding', byId('f-first-point'), p.boardingCountry, { required: true, waitOptions: 8000 });
+    await run.select('First country of boarding', byId('f-first-point'), p.boardingCountry, { required: true, waitOptions: 20000 });
     await dateField(run, 'Date of departure', byId('f-first-point-date'), p.departureDate, { required: true });
     await run.text('Airport of first boarding', byId('f-boarding-airport'), p.boardingAirport, { required: true });
 
@@ -189,7 +197,7 @@
         run.manual('Flight number', 'No value in the sheet');
       } else if (gotAirline) {
         const sel = byId('f-flight-select');
-        await waitFor(() => (sel && !sel.disabled && AK.realOptions(sel).length) || byId('f-flight'), 6000);
+        await waitFor(() => (sel && !sel.disabled && AK.realOptions(sel).length) || byId('f-flight'), 15000);
         const listed = sel && [...sel.options].find((o) => o.value.toUpperCase().replace(/[^A-Z0-9]/g, '') === flight);
         if (listed) {
           await run.select('Flight number', sel, listed.value);
@@ -231,7 +239,7 @@
     if (!vState) {
       // not asked
     } else if (await run.select('Place to visit: state', vState, p.addrState, { required: true })) {
-      await run.select('Place to visit: district', byId('visit-district-0'), p.addrDistrict, { required: true, waitOptions: 8000 });
+      await run.select('Place to visit: district', byId('visit-district-0'), p.addrDistrict, { required: true, waitOptions: 20000 });
     } else if (!blank(p.addrDistrict)) {
       run.add('Place to visit: district', p.addrDistrict, 'mismatch', 'Needs the state to be selected first');
     }
@@ -258,7 +266,7 @@
       await run.text('House / building', indian, p.addrLine1, { required: true });
       await run.text('Street / area', byId('f-street'), p.addrLine2);
       if (await auto(run, 'Address state', byId('f-state'), p.addrState, { required: true })) {
-        await auto(run, 'Address district', byId('f-district'), p.addrDistrict, { required: true, waitOptions: 8000 });
+        await auto(run, 'Address district', byId('f-district'), p.addrDistrict, { required: true, waitOptions: 20000 });
       }
       await run.text('PIN code', byId('f-pin'), digits(p.addrPin), { required: true });
     } else {
@@ -269,7 +277,7 @@
       await run.text('Hotel / house name or number', byId('f-hotel-num'), p.addrLine1, { required: true });
       await run.text('Street / area', byId('f-hotel-street'), p.addrLine2);
       if (await auto(run, 'Stay state', byId('f-hotel-state'), p.addrState, { required: true })) {
-        await auto(run, 'Stay district', byId('f-hotel-district'), p.addrDistrict, { required: true, waitOptions: 8000 });
+        await auto(run, 'Stay district', byId('f-hotel-district'), p.addrDistrict, { required: true, waitOptions: 20000 });
       }
       await run.text('PIN code', byId('f-pin-f'), digits(p.addrPin), { required: true });
       await run.text('Permanent home address', byId('f-homeaddr'), p.homeAddress, { required: true });
@@ -308,6 +316,7 @@
     title: 'Air Suvidha',
     footer: 'Nothing has been submitted. Request and type the OTP. The app moves through the pages and stops on the last one. Review it, tick the consent boxes and submit yourself.',
     continueButton,
+    ready: countriesLoaded,
     steps: [
       { key: 'step1', name: 'Personal and travel', present: () => byId('f-name') && byId('f-dest'), fill: step1, advance: otpVerified },
       { key: 'step2', name: 'Address and contact', present: () => byId('f-visa') || byId('f-house'), fill: step2, advance: () => true },

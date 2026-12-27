@@ -137,19 +137,11 @@ function renderTable() {
   renderBar();
 }
 
-// The same grouping the app uses when it opens the forms (main.js groupsOf), for the counts.
+// Counts the forms with the same grouping the app uses when it opens them (groups.js).
 function formsFor(ids, site) {
   const people = S.passengers.filter((p) => ids.includes(p.id));
   if (!$('together').checked) return people.length;
-  const max = meta.groupMax[site];
-  const sizes = new Map();
-  for (const p of people) {
-    const key = [p.batchId, ...meta.groupKeys[site].map((k) => p[k] || '')].join('|');
-    sizes.set(key, (sizes.get(key) || 0) + 1);
-  }
-  let n = 0;
-  for (const s of sizes.values()) n += Math.ceil(s / max);
-  return n;
+  return groupPeople(people, meta.groupKeys[site], meta.groupMax[site]).length;
 }
 
 function renderBar() {
@@ -160,7 +152,8 @@ function renderBar() {
   const tabs = counts.reduce((a, b) => a + b, 0);
   const grouped = counts.some((c) => c < n)
     ? `, ${sites.map((s, i) => `${plural(counts[i], 'form')} on ${meta.siteNames[s]}`).join(', ')}` : '';
-  $('selCount').textContent = n ? `${plural(n, 'passenger')} selected${grouped}` : 'No passengers selected';
+  const alone = n > 1 && !$('together').checked ? '. Grouping is off, so each person gets a separate form' : '';
+  $('selCount').textContent = n ? `${plural(n, 'passenger')} selected${grouped}${alone}` : 'No passengers selected';
   $('deleteBtn').disabled = !n;
   $('runBtn').disabled = !n || !sites.length;
   $('runBtn').textContent = tabs ? `Open and fill ${plural(tabs, 'tab')}` : 'Open and fill';
@@ -331,7 +324,7 @@ for (const id of ['empty', 'dropstrip']) {
   $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); importFile(); } });
 }
 $('templateBtn').addEventListener('click', async () => { const r = await window.api.template(); if (r && r.error) toast(r.error, true); });
-$('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [], batchId: current, email: S.defaults.email, boardingAirport: S.defaults.boardingAirport }));
+$('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [], batchId: current, purpose: S.defaults.purpose, email: S.defaults.email, boardingAirport: S.defaults.boardingAirport }));
 $('settingsBtn').addEventListener('click', openSettings);
 $('formsBtn').addEventListener('click', () => window.api.showForms());
 $('updateBtn').addEventListener('click', () => {
@@ -440,7 +433,7 @@ function needFields(ids) {
 function openNeeds(ids, intro) {
   needs = { ids: [...ids], intro };
   const without = S.passengers.filter((p) => ids.includes(p.id) && !p.boardingAirport);
-  renderNeeds({ email: S.defaults.email, boardingAirport: defaultBoarding(without) });
+  renderNeeds({ purpose: S.defaults.purpose, email: S.defaults.email, boardingAirport: defaultBoarding(without) });
   const list = needFields(needs.ids);
   const required = list.filter((x) => x.f.required).length;
   $('needs').hidden = false;
@@ -617,6 +610,7 @@ function startValues(people) {
   const v = {};
   const none = (k) => people.every((p) => !p[k]);
   const shared = (k) => (people.length && people.every((p) => (p[k] || '') === (people[0][k] || '')) ? people[0][k] || '' : '');
+  v.purpose = none('purpose') ? S.defaults.purpose || '' : shared('purpose');
   v.email = none('email') ? S.defaults.email || '' : shared('email');
   v.boardingAirport = none('boardingAirport') ? defaultBoarding(people) : shared('boardingAirport');
   for (const [c, n] of [['mobileCode', 'mobile'], ['emergencyCode', 'emergency']]) {
@@ -791,6 +785,7 @@ function readSettings() {
   const defaults = {};
   for (const k of meta.contactKeys) defaults[k] = $(`d_${k}`).value;
   defaults.boardingAirport = $('d_boardingAirport').value;
+  defaults.purpose = $('d_purpose').value;
   defaults.nameOrder = $('d_nameOrder').value;
   defaults.strict = $('d_strict').checked;
   return { addresses, defaults };
@@ -800,12 +795,13 @@ function openSettings() {
   const d = S.defaults;
   const field = (k) => meta.fields.find((f) => f.key === k);
   openDialog('Settings',
-    `<p>When a row in the sheet has no stay address, the default address below is used. When it has no email, phone or boarding airport, the defaults below are used. This is how one address or one agency email can serve many customers.</p>
+    `<p>When a row in the sheet has no stay address, the default address below is used. When it has no purpose of visit, email, phone or boarding airport, the defaults below are used. This is how one address or one agency email can serve many customers.</p>
      <div class="group"><h3>Stay addresses in India</h3><div id="addrList">${S.addresses.map((a, i) => addressBlock(a, i, a.id === d.addressId)).join('')}</div>
      <button id="addAddr">Add an address</button></div>
      <div class="group"><h3>Default contact details</h3><div class="grid">
        ${meta.contactKeys.map(field).filter((f) => f.type !== 'code').map((f) => `<div class="field wide"><label for="d_${f.key}">${esc(f.label)}</label>${inputFor(f, d[f.key], 'd_', d)}</div>`).join('')}
      </div></div>
+     <div class="group"><h3>Default purpose of visit</h3><div class="field"><label for="d_purpose">Used when a passenger has no purpose</label>${inputFor(field('purpose'), d.purpose, 'd_')}</div></div>
      <div class="group"><h3>Default boarding airport</h3><div class="field"><label for="d_boardingAirport">Airport the passengers fly from</label>${inputFor(field('boardingAirport'), d.boardingAirport, 'd_')}
        <span class="hint">Not used for a passenger whose boarding country is a different one.</span></div></div>
      <div class="group"><h3>Name order</h3><div class="field"><label for="d_nameOrder">When the sheet has Surname and Other Name columns, write the full name as</label>

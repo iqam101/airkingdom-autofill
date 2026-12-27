@@ -10,7 +10,10 @@ const SITES = {
 };
 const BAR_HEIGHT = 88; // tab strip plus the guide line under it
 const MAX_OPEN = 20;
-const FILL_TIMEOUT = 90 * 1000;
+// Long enough for a slow site: the page waits up to 75 seconds for the site's lists first.
+const FILL_TIMEOUT = 4 * 60 * 1000;
+// A page that has not shown its form by now is stuck. It is loaded once more, then reported.
+const OPEN_TIMEOUT = 150 * 1000;
 
 function siteOfUrl(u) {
   try {
@@ -136,10 +139,12 @@ class Forms extends EventEmitter {
         t.error = '';
         t.summary = null;
         t.retried = false;
+        t.reloaded = false;
         t.view.webContents.loadURL(SITES[job.site].url).catch(() => {});
       } else {
         t = this.addTab(SITES[job.site].url, job);
       }
+      this.watchOpening(t);
       first = first || t;
       this.emit('job', { jobId: job.jobId, status: 'opened' });
     }
@@ -210,6 +215,7 @@ class Forms extends EventEmitter {
     const i = this.tabs.indexOf(t);
     if (i < 0) return;
     this.tabs.splice(i, 1);
+    clearTimeout(t.openTimer);
     if (t.waiter) t.waiter.resolve({ ok: false, closed: true });
     if (t.job) this.emit('job', { jobId: t.job.jobId, status: 'closed' });
     try { if (this.win && !this.win.isDestroyed()) this.win.contentView.removeChildView(t.view); } catch { /* window gone */ }
@@ -234,7 +240,9 @@ class Forms extends EventEmitter {
     const t = this.tabs.find((x) => x.view.webContents === sender);
     if (!t || !msg) return;
     if (msg.type === 'pageReady') {
-      if (t.job && t.state === 'opening' && msg.site === t.job.site) this.enqueue(t);
+      if (!t.job || t.state !== 'opening' || msg.site !== t.job.site) return;
+      if (msg.lists === false && !t.reloaded) this.loadAgain(t);
+      else this.enqueue(t);
     } else if (msg.type === 'report') {
       if (!t.job || msg.jobId !== t.job.jobId) return;
       t.summary = msg.summary;
@@ -243,6 +251,27 @@ class Forms extends EventEmitter {
     } else if (msg.type === 'fillDone') {
       if (t.waiter && t.waiter.jobId === msg.jobId) t.waiter.resolve(msg);
     }
+  }
+
+  // The site got stuck or never sent its country and purpose lists. Loads the page once more.
+  loadAgain(t) {
+    t.reloaded = true;
+    t.state = 'opening';
+    this.watchOpening(t);
+    t.view.webContents.loadURL(SITES[t.job.site].url).catch(() => {});
+    this.push();
+  }
+
+  watchOpening(t) {
+    clearTimeout(t.openTimer);
+    t.openTimer = setTimeout(() => {
+      if (!this.tabs.includes(t) || !t.job || t.state !== 'opening') return;
+      if (!t.reloaded) { this.loadAgain(t); return; }
+      t.state = 'error';
+      t.error = 'The website is not answering. Press Fill again when it is working.';
+      this.emit('job', { jobId: t.job.jobId, status: 'error', error: t.error });
+      this.push();
+    }, OPEN_TIMEOUT);
   }
 
   enqueue(t) {
@@ -262,9 +291,13 @@ class Forms extends EventEmitter {
     const res = await new Promise((resolve) => {
       const timer = setTimeout(() => resolve({ ok: false, error: 'The page did not answer in time. Use Fill again.' }), FILL_TIMEOUT);
       t.waiter = { jobId: t.job.jobId, resolve: (m) => { clearTimeout(timer); t.waiter = null; resolve(m); } };
-      t.view.webContents.send('form:fill', t.job);
+      t.view.webContents.send('form:fill', { ...t.job, lastTry: !!t.reloaded });
     });
     if (!this.tabs.includes(t) || res.closed) return;
+    if (res.retry && !t.reloaded) {
+      this.loadAgain(t);
+      return;
+    }
     if (res.ok) {
       t.state = 'filled';
     } else {
@@ -279,11 +312,13 @@ class Forms extends EventEmitter {
     if (!t.job || t.state === 'queued' || t.state === 'filling') return;
     t.error = '';
     t.summary = null;
+    t.reloaded = false;
     if (siteOfUrl(t.view.webContents.getURL()) === t.job.site && !t.view.webContents.isLoading()) {
       this.enqueue(t);
     } else {
       t.state = 'opening';
       t.retried = false;
+      this.watchOpening(t);
       t.view.webContents.loadURL(SITES[t.job.site].url).catch(() => {});
       this.push();
     }

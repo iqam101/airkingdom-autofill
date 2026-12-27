@@ -7,6 +7,12 @@
   const selects = () => [...document.querySelectorAll('select')];
   const hasOption = (sel, text) => [...sel.options].some((o) => o.text.trim() === text);
 
+  // The form keeps only letters and spaces in a name and a few signs in the address, and
+  // drops the rest without a word. Done here first, so "M.S. Perera" stays "M S Perera".
+  const plain = (s) => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/['\u2019`]/g, '');
+  const cardName = (s) => plain(s).replace(/[^A-Za-z]+/g, ' ').trim();
+  const cardAddress = (s) => plain(s).replace(/[^A-Za-z0-9\-#@:()/.,&_\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
   function findFields() {
     const name = byId('name');
     if (!name) return null;
@@ -69,13 +75,14 @@
   async function fill(p, run) {
     const f = findFields();
 
-    await run.text('Full name', f.name, p.fullName, { required: true });
+    await run.text('Full name', f.name, cardName(p.fullName), { required: true });
     await run.select('Nationality', f.nationality, p.nationality, { required: true });
     await run.text('Passport number', f.passport, p.passportNo, { required: true });
-    // The site's own list has no pilgrimage option.
+    // The site's own list has no pilgrimage option. Its "OTHER" opens a box to type the purpose.
     const pilgrim = norm(p.purpose) === 'PILGRIMAGE' && f.purpose && !bestMatch([...f.purpose.options], p.purpose);
-    await run.select('Purpose', f.purpose, pilgrim ? 'TOURIST' : p.purpose, { required: true });
-    if (pilgrim) run.manual('Purpose: pilgrimage', 'This form has no Pilgrimage option, so Tourist was chosen. Change it on the page if needed.', true);
+    await run.select('Purpose', f.purpose, pilgrim ? 'OTHER' : p.purpose, { required: true });
+    if (pilgrim) await run.text('Purpose (typed)', await waitFor(() => byId('purposeOther'), 5000), 'PILGRIMAGE', { required: true });
+    else if (norm(p.purpose) === 'OTHER') run.manual('Purpose (typed)', 'The form asks what the other purpose is. Type it in the box next to Purpose.');
     await run.text('Date of arrival', f.date, dmy(p.arrivalDate, '/'), { required: true });
     // Close the calendar that opens on the date box, so it does not cover the form.
     if (f.date) {
@@ -86,7 +93,7 @@
     await fillCountries(run, f, p.countriesVisited);
 
     const address = [p.addrLine1, p.addrLine2, p.addrPin].filter((x) => !blank(x)).join(', ');
-    await run.text('Address in India', f.address, address, { required: true });
+    await run.text('Address in India', f.address, cardAddress(address), { required: true });
     if (await run.select('State', f.state, p.addrState, { required: true })) {
       await waitFor(() => f.district && AK.realOptions(f.district).some((o) => !/no district/i.test(o.text)), 8000);
       await run.select('District', f.district, p.addrDistrict, { required: true });
@@ -113,11 +120,13 @@
     const all = (sel) => [...document.querySelectorAll(sel)];
     const rows = () => all('input[name="mbrName"]');
     let slot = 0;
-    for (let i = 0; i < Math.min(list.length, MAX_MEMBERS); i++) {
-      const m = list[i];
-      const label = `Member ${i + 2}`;
+    // The form gives no new row until the last one has a name, passport number and
+    // nationality, so anybody with one of those missing goes last and holds nobody up.
+    const whole = (m) => !blank(m.fullName) && !blank(m.passportNo) && !blank(m.nationality);
+    const order = list.slice(0, MAX_MEMBERS).map((m, i) => ({ m, label: `Member ${i + 2}` }));
+    for (const { m, label } of [...order.filter((x) => whole(x.m)), ...order.filter((x) => !whole(x.m))]) {
       if (rows().length < slot + 1) {
-        for (let attempt = 0; attempt < 2 && rows().length < slot + 1; attempt++) {
+        for (let attempt = 0; attempt < 4 && rows().length < slot + 1; attempt++) {
           const add = all('button').find((b) => b.innerText.trim() === 'Add Member');
           if (!add) break;
           add.click();
@@ -128,22 +137,26 @@
         run.add(`${label}: ${m.fullName}`, m.passportNo, 'missing', 'The form did not add another member row. Add this person by hand.');
         continue;
       }
-      const named = await run.text(`${label}: full name`, rows()[slot], m.fullName, { required: true });
+      const named = await run.text(`${label}: full name`, rows()[slot], cardName(m.fullName), { required: true });
       const numbered = await run.text(`${label}: passport number`, all('input[name="mbrPassport"]')[slot], m.passportNo, { required: true });
-      await run.select(`${label}: nationality`, all('select[name="mbrNationality"]')[slot], m.nationality, { required: true });
-      if (named && numbered) slot += 1;
+      const from = await run.select(`${label}: nationality`, all('select[name="mbrNationality"]')[slot], m.nationality, { required: true, waitOptions: 8000 });
+      if (named && numbered && from) slot += 1;
       else {
         // One line for the person instead of a line per box of a row that is reused.
         run.items = run.items.filter((x) => !x.label.startsWith(`${label}: `));
-        run.add(`${label}: ${m.fullName || m.passportNo || 'unnamed'}`, '', 'mismatch', 'Not added: the name or passport number is missing or too long for the form. Add this person by hand.');
+        run.add(`${label}: ${m.fullName || m.passportNo || 'unnamed'}`, '', 'mismatch', 'Not added: the name, passport number or nationality is missing or not accepted by the form. Add this person by hand.');
       }
     }
+    const names = () => [byId('name'), ...rows()].filter((el) => el && el.value.trim()).length;
+    run.add('People on this form', String(list.length + 1), 'pending', '', () => ({ actual: String(names()), ok: names() === list.length + 1 }));
     if (list.length > MAX_MEMBERS) run.add('More members', `${list.length - MAX_MEMBERS} more`, 'mismatch', `The form takes ${MAX_MEMBERS} members. Fill a separate form for the rest.`);
   }
 
   AK.fillers.earrival = {
     title: 'e-Arrival Card',
     footer: 'Nothing has been submitted. Review the form, type the captcha, tick the declaration and press Submit yourself.',
-    steps: [{ key: 'form', present: () => { const f = findFields(); return f && f.state && f.purpose; }, fill }],
+    // Nationality, purpose and state lists arrive after the page does, sometimes much later.
+    ready: () => { const f = findFields(); return f && f.nationality && f.purpose && f.state; },
+    steps: [{ key: 'form', present: () => findFields(), fill }],
   };
 })();
