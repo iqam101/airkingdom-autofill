@@ -256,18 +256,28 @@ let updater = null;
 // ---------- IPC ----------
 // Adds the rows to one list. Inside that list a passport number appears once: a repeated
 // passport replaces the earlier row. Other lists are not touched.
+const hasPassport = (no) => /^(?=.*\d)[A-Z0-9]{4,15}$/.test(no || '');
 function importRows(result, batchId) {
   const added = [];
   let replaced = 0;
+  const skipped = [];
   const TITLES = { MR: 'Male', MSTR: 'Male', MASTER: 'Male', MRS: 'Female', MS: 'Female', MISS: 'Female' };
   for (const { rowNumber, rec } of result.rows) {
-    if (!rec.fullName && (rec._surname || rec._otherName)) {
-      const parts = data.defaults.nameOrder === 'givenFirst' ? [rec._otherName, rec._surname] : [rec._surname, rec._otherName];
+    const surname = rec._ppSurname || rec._surname;
+    const given = rec._ppOtherName || [rec._otherName, rec._middleName].filter(Boolean).join(' ');
+    if (!rec.fullName && (surname || given)) {
+      const parts = data.defaults.nameOrder === 'givenFirst' ? [given, surname] : [surname, given];
       rec.fullName = parts.filter(Boolean).join(' ');
     }
     if (!rec.gender && rec._title) rec.gender = TITLES[String(rec._title).toUpperCase().replace(/[^A-Z]/g, '')] || '';
     const p = applyDefaults(clean(rec));
-    if (!p.fullName && !p.passportNo) continue;
+    // Only customers with a passport are added. This also leaves out totals, notes and
+    // headings below the list. What was left out is shown, in case it was a customer.
+    if (!hasPassport(p.passportNo)) {
+      const text = p.fullName || p.passportNo || Object.values(rec).map((v) => (v instanceof Date ? '' : String(v).trim())).find(Boolean) || '';
+      if (/[a-z]/i.test(text)) skipped.push({ row: rowNumber, text: text.slice(0, 60) });
+      continue;
+    }
     p.sourceRow = rowNumber;
     p.batchId = batchId;
     const old = p.passportNo ? data.passengers.findIndex((x) => x.batchId === batchId && x.passportNo === p.passportNo) : -1;
@@ -275,7 +285,7 @@ function importRows(result, batchId) {
     else { p.id = newId(); data.passengers.push(p); }
     added.push(p.id);
   }
-  return { count: added.length, replaced, ids: added };
+  return { count: added.length, replaced, ids: added, skipped };
 }
 
 ipcMain.handle('meta', () => ({
@@ -297,9 +307,14 @@ ipcMain.handle('import', async (_e, filePath) => {
     const batch = { id: newId(), name: path.basename(file).replace(/\.(xlsx|xlsm|csv)$/i, ''), file: path.basename(file), createdAt: Date.now() };
     data.batches.push(batch);
     const res = importRows(result, batch.id);
-    if (!res.count) data.batches = data.batches.filter((b) => b !== batch);
+    if (!res.count) {
+      data.batches = data.batches.filter((b) => b !== batch);
+      return { error: result.missing.includes('Passport Number')
+        ? 'Nothing was imported. The sheet has no Passport Number column, and only customers with a passport number are added.'
+        : 'Nothing was imported. No row in the sheet has a passport number.' };
+    }
     changed();
-    return { ...res, batchId: res.count ? batch.id : null, file: path.basename(file), sheet: result.sheet, unknown: result.unknown, missing: result.missing };
+    return { ...res, batchId: batch.id, file: path.basename(file), sheet: result.sheet, unknown: result.unknown, missing: result.missing };
   } catch (e) {
     return { error: /zip|central directory|corrupt/i.test(String(e.message)) ? 'This file could not be read as an Excel workbook. If it is open in Excel, save and close it first.' : e.message };
   }
@@ -385,18 +400,31 @@ ipcMain.handle('applyFields', (_e, ids, values) => {
   return n;
 });
 
+// Passport details that differ for every passenger, so they are never applied to all.
+const PERSONAL = ['fullName', 'passportNo', 'gender', 'dob'];
 // Fills in only what is empty. A value that came from the sheet is never replaced.
-ipcMain.handle('fillMissing', (_e, ids, values) => {
+// `each` holds the passport details typed for one passenger at a time: { id: { dob, ... } }.
+ipcMain.handle('fillMissing', (_e, ids, values, each = {}) => {
   const c = clean(values);
-  const keys = fields.FIELDS.filter((f) => f.group !== 'Passport' && c[f.key] && !c._bad[f.key]).map((f) => f.key);
+  const own = {};
+  for (const [id, v] of Object.entries(each)) own[id] = clean(v);
+  const keys = fields.FIELDS.filter((f) => (f.group !== 'Passport' || f.key === 'nationality') && c[f.key] && !c._bad[f.key]).map((f) => f.key);
   let passengers = 0;
   let filled = 0;
   for (const p of data.passengers) {
     if (!ids.includes(p.id)) continue;
     let n = 0;
+    // A country code typed with a number belongs to that number, not to one already there.
+    const taken = [['mobile', 'mobileCode'], ['emergency', 'emergencyCode']].filter(([num]) => p[num] && c[num]).map(([, code]) => code);
     for (const k of keys) {
-      if (String(p[k] || '').trim()) continue;
+      if (String(p[k] || '').trim() || taken.includes(k)) continue;
       p[k] = c[k];
+      if (p._bad) delete p._bad[k];
+      n += 1;
+    }
+    for (const k of own[p.id] ? PERSONAL : []) {
+      if (String(p[k] || '').trim() || !own[p.id][k]) continue;
+      p[k] = own[p.id][k];
       if (p._bad) delete p._bad[k];
       n += 1;
     }

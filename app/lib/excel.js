@@ -4,6 +4,9 @@ const { FIELDS } = require('./fields');
 const { norm } = require('./validate');
 
 function cellValue(cell) {
+  // A title, total or note merged across the sheet belongs to its first column only. Cells
+  // merged downwards, such as one hotel for a whole family, count for every row.
+  if (cell.isMerged && cell.master.col !== cell.col) return '';
   let v = cell.value;
   if (v && typeof v === 'object' && !(v instanceof Date)) {
     if ('result' in v) v = v.result;                                   // formula
@@ -20,6 +23,11 @@ function headerMap(row) {
   // Passport sheets give the name in parts and the gender as a title; these are combined on import.
   for (const n of ['surname', 'sur name', 'last name', 'family name']) lookup.set(norm(n), '_surname');
   for (const n of ['other name', 'other names', 'given name', 'given names', 'first name', 'first names']) lookup.set(norm(n), '_otherName');
+  for (const n of ['first name and middle name', 'first and middle name', 'first and middle names', 'first middle name', 'forename', 'forenames']) lookup.set(norm(n), '_otherName');
+  for (const n of ['middle name', 'middle names']) lookup.set(norm(n), '_middleName');
+  // Where a sheet has both, the name as printed in the passport is the one used.
+  for (const n of ['passport last name', 'passport surname']) lookup.set(norm(n), '_ppSurname');
+  for (const n of ['passport first name', 'passport given name', 'passport given names', 'passport other names']) lookup.set(norm(n), '_ppOtherName');
   for (const n of ['title', 'salutation']) lookup.set(norm(n), '_title');
   const skip = /^(SOURCE FILE|FILE|S NO|SL NO|NO|PASSPORT VALID|PASSPORT EXPIRED)/;
   const map = {};
@@ -27,7 +35,8 @@ function headerMap(row) {
   row.eachCell((cell, col) => {
     const text = String(cellValue(cell)).replace(/\*/g, '');
     const n = norm(text.replace(/\(.*?\)/g, '')) || norm(text);
-    const key = lookup.get(norm(text)) || lookup.get(n);
+    const short = n.replace(/^(PASSPORT|PASSENGER|CUSTOMER|PAX) /, '').replace(/ AS (IN|PER)( THE)? PASSPORT$/, '');
+    const key = lookup.get(norm(text)) || lookup.get(n) || lookup.get(short);
     if (key && !Object.values(map).includes(key)) map[col] = key;
     else if (n && !skip.test(norm(text))) unknown.push(text.trim());
   });
@@ -45,7 +54,7 @@ async function readWorkbook(filePath) {
       const { map, unknown } = headerMap(ws.getRow(r));
       const keys = Object.values(map);
       if (!keys.includes('passportNo') && !keys.includes('fullName')) continue;
-      if (keys.includes('_surname') || keys.includes('_otherName')) keys.push('fullName');
+      if (['_surname', '_otherName', '_ppSurname', '_ppOtherName'].some((k) => keys.includes(k))) keys.push('fullName');
       if (keys.includes('_title')) keys.push('gender');
       const rows = [];
       for (let i = r + 1; i <= ws.rowCount; i++) {

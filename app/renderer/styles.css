@@ -154,3 +154,6 @@ dialog::backdrop { background: rgba(16,28,48,.4); }
 .toast.bad { background: var(--bad); }
 .box .hint { display: block; margin: 2px 0 0; }
 .box .row select, .box .row input[type=text] { flex: 1; min-width: 0; }
+.skipped { margin: 6px 0; padding-left: 20px; max-height: 180px; overflow: auto; }
+#dialogBody .note { margin: 0 0 10px; }
+.error-text { color: var(--bad); font-weight: 600; }
