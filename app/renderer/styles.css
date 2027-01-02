@@ -161,3 +161,5 @@ dialog::backdrop { background: rgba(16,28,48,.4); }
 .folder { display: flex; gap: 6px; }
 .folder input { flex: 1; min-width: 0; }
 .folder button { flex: none; }
+
+td .saved button.link { color: var(--ok); text-align: left; cursor: pointer; }

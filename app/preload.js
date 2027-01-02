@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   fillMissing: call('fillMissing'),
   saveSettings: call('saveSettings'),
   chooseFolder: call('chooseFolder'),
+  showSaved: call('showSaved'),
   openFolder: call('openFolder'),
   savePreset: call('savePreset'),
   deletePreset: call('deletePreset'),

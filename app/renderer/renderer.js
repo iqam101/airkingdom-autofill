@@ -63,6 +63,14 @@ function siteStatus(p, site) {
   return html;
 }
 
+// Where the finished PDF was saved. Clicking it opens that folder with the file selected.
+function savedFile(p, site) {
+  const file = (p.saved || {})[site];
+  if (!file) return '';
+  const folder = file.replace(/[\\/][^\\/]*$/, '');
+  return `<span class="sub saved"><button class="link" data-saved="${site}" title="${esc(`${file}\nClick to open the folder`)}">PDF saved in ${esc(folder.split(/[\\/]/).filter(Boolean).pop() || folder)}</button></span>`;
+}
+
 // ---------- cards home ----------
 function renderCards() {
   const q = $('search').value.trim().toUpperCase();
@@ -128,8 +136,8 @@ function renderTable() {
       <td>${esc(p.flightNo)}<span class="sub">${esc(p.airline)}</span></td>
       <td>${esc(p.addrLine1)}<span class="sub">${esc([p.addrDistrict, p.addrState].filter(Boolean).join(', '))}</span></td>
       <td>${dataCheck(p)}</td>
-      <td>${siteStatus(p, 'earrival')}</td>
-      <td>${siteStatus(p, 'airsuvidha')}</td>
+      <td>${siteStatus(p, 'earrival')}${savedFile(p, 'earrival')}</td>
+      <td>${siteStatus(p, 'airsuvidha')}${savedFile(p, 'airsuvidha')}</td>
       <td class="c-done"><input type="checkbox" data-done ${p.done ? 'checked' : ''} aria-label="Done" title="Mark as submitted"></td>
     </tr>`).join('');
   const ids = list.map((p) => p.id);
@@ -209,6 +217,9 @@ $('rows').addEventListener('click', async (ev) => {
     await window.api.setDone([id], ev.target.checked);
   } else if (ev.target.matches('[data-details]')) {
     showDetails(p, ev.target.dataset.details);
+  } else if (ev.target.matches('[data-saved]')) {
+    const r = await window.api.showSaved(id, ev.target.dataset.saved);
+    if (r.error) toast(r.error, true);
   } else if (!ev.target.closest('td.c-check, td.c-done')) {
     openDrawer(p);
   }

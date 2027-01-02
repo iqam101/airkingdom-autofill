@@ -85,7 +85,7 @@ async function saveFile({ tmp, original, site, people, others, rows, by, folders
   const base = baseName({ owners, people, site, by: NAME_BY.includes(by) ? by : 'both', original });
   let error;
   for (const [i, folder] of folders.entries()) {
-    try { return { file: place(tmp, folder, base, ext), sure: owners.length > 0, moved: i > 0 }; } catch (e) { error = e; }
+    try { return { file: place(tmp, folder, base, ext), sure: owners.length > 0, moved: i > 0, owners: owners.map((p) => p.id) }; } catch (e) { error = e; }
   }
   return { error: `Could not save ${base}${ext} (${error.message}). It is kept at ${tmp}`, sure: false };
 }

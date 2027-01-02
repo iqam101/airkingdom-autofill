@@ -26,7 +26,8 @@ function filesNote(a) {
   const unsure = files.find((f) => !f.sure);
   if (unsure) return ['bad', `Saved, but the app could not tell whose file this is. Open it and rename it: ${esc(unsure.name)}`];
   const moved = files.some((f) => f.moved) ? ' The folder from Settings could not be reached, so the Downloads folder was used.' : '';
-  return [moved ? 'bad' : '', `<b>${files.length === 1 ? 'Saved' : `${files.length} files saved`}</b>: ${files.map((f) => esc(f.name)).join(', ')}.${moved}`];
+  const folder = files[files.length - 1].folder;
+  return [moved ? 'bad' : '', `<b>${files.length === 1 ? 'Saved' : `${files.length} files saved`}</b> in <button class="where" data-folder title="Open this folder">${esc(folder)}</button>: ${files.map((f) => esc(f.name)).join(', ')}.${moved}`];
 }
 
 // What the operator should do on the form that is on screen.
@@ -90,6 +91,7 @@ $('tabs').addEventListener('auxclick', (e) => {
 $('back').addEventListener('click', () => window.bar.act('back'));
 $('reload').addEventListener('click', () => window.bar.act('reload'));
 $('refill').addEventListener('click', () => window.bar.act('refill'));
+$('say').addEventListener('click', (e) => { if (e.target.closest('[data-folder]')) window.bar.act('folder'); });
 $('folder').addEventListener('click', () => window.bar.act('folder'));
 $('next').addEventListener('click', () => window.bar.act('next'));
 

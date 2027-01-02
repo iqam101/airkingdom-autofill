@@ -238,6 +238,23 @@ function setJobStatus(p, site, msg) {
 const defaultFolder = () => path.join(app.getPath('downloads'), 'Airkingdom Forms');
 const saveFolder = () => data.defaults.saveFolder || defaultFolder();
 
+// Remembers on each passenger where their file is, so the list can show it.
+function onSaved({ site, file, owners }) {
+  if (!SITE_NAMES[site]) return;
+  for (const p of data.passengers) if (owners.includes(p.id)) p.saved = { ...p.saved, [site]: file };
+  changed();
+}
+ipcMain.handle('showSaved', async (_e, id, site) => {
+  const p = data.passengers.find((x) => x.id === id);
+  const file = p && p.saved && p.saved[site];
+  if (!file) return { error: 'No saved file is known for this passenger.' };
+  if (fs.existsSync(file)) { shell.showItemInFolder(file); return {}; }
+  const folder = path.dirname(file);
+  if (!fs.existsSync(folder)) return { error: `The folder ${folder} cannot be reached.` };
+  await shell.openPath(folder);
+  return { error: `${path.basename(file)} is no longer there. It was moved, renamed or deleted.` };
+});
+
 // ---------- updates ----------
 function setUpdate(patch) { update = { ...update, ...patch }; push(); }
 
@@ -340,7 +357,7 @@ ipcMain.handle('savePassenger', (_e, raw) => {
   if (i >= 0) {
     const old = data.passengers[i];
     const same = fields.FIELDS.every((f) => old[f.key] === p[f.key]);
-    data.passengers[i] = { ...p, id: old.id, batchId: old.batchId, sourceRow: old.sourceRow, done: old.done, status: same ? old.status : {}, defaultsUsed: [] };
+    data.passengers[i] = { ...p, id: old.id, batchId: old.batchId, sourceRow: old.sourceRow, done: old.done, status: same ? old.status : {}, saved: old.saved, defaultsUsed: [] };
   } else {
     if (!data.batches.some((b) => b.id === raw.batchId)) return { error: 'Open a list first, then add the passenger to it.' };
     data.passengers.push({ ...applyDefaults(p), id: newId(), batchId: raw.batchId });
@@ -566,6 +583,7 @@ if (!app.requestSingleInstanceLock()) {
       showFile: (file) => shell.showItemInFolder(file),
     });
     forms.on('job', onFormJob);
+    forms.on('saved', onSaved);
     forms.on('change', push);
     createWindow();
     updater = setupUpdater();

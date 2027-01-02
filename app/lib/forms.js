@@ -87,7 +87,8 @@ class Forms extends EventEmitter {
         if (state !== 'completed') throw new Error(`${original} was not downloaded. Press the site's own download button again.`);
         const r = await this.opts.saveFile({ tmp, original, site, people, rows: await Promise.race([rows, slow]) });
         if (r.error) throw new Error(r.error);
-        Object.assign(entry, { state: 'saved', file: r.file, name: path.basename(r.file), sure: r.sure, moved: r.moved });
+        Object.assign(entry, { state: 'saved', file: r.file, name: path.basename(r.file), folder: path.dirname(r.file), sure: r.sure, moved: r.moved });
+        this.emit('saved', { site, file: r.file, owners: r.owners });
       } catch (e) {
         Object.assign(entry, { state: 'failed', error: e.message });
       }
@@ -429,7 +430,7 @@ class Forms extends EventEmitter {
           title: wc.getTitle() || wc.getURL(),
           state: t.state,
           error: t.error,
-          files: (t.files || []).map(({ name, state, error, sure, moved }) => ({ name, state, error, sure, moved })),
+          files: (t.files || []).map(({ name, folder, state, error, sure, moved }) => ({ name, folder, state, error, sure, moved })),
           loading: wc.isLoading(),
           canBack: wc.navigationHistory.canGoBack(),
           canRefill: !!t.job && t.state !== 'queued' && t.state !== 'filling',

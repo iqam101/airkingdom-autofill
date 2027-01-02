@@ -42,3 +42,5 @@ html, body { margin: 0; height: 100%; background: #f3f5f8; font: 13px/1.3 "Segoe
 .guide .folder { flex: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
 .guide .folder:hover { background: #f3f5f8; }
 .guide .folder[hidden] { display: none; }
+
+.guide .where { padding: 0; border: 0; background: none; color: var(--navy-2); font: inherit; text-decoration: underline; cursor: pointer; }
