@@ -200,7 +200,18 @@ function renderTop() {
   n.innerHTML = html;
 }
 
-function render() { renderTop(); renderTable(); }
+// The folder the finished forms are saved in, always in reach on the toolbar.
+function renderFolder() {
+  const folder = S.defaults.saveFolder || S.defaultFolder;
+  $('folderName').textContent = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+  $('folderBtn').title = `Finished forms are saved in ${folder}\nClick to open it. Change it in Settings.`;
+}
+async function openSaved(folder) {
+  const r = await window.api.openFolder(folder);
+  if (r.error) toast(r.error, true);
+}
+
+function render() { renderTop(); renderFolder(); renderTable(); }
 
 // ---------- table events ----------
 $('rows').addEventListener('click', async (ev) => {
@@ -405,6 +416,7 @@ for (const id of ['empty', 'dropstrip']) {
 $('templateBtn').addEventListener('click', async () => { const r = await window.api.template(); if (r && r.error) toast(r.error, true); });
 $('addBtn').addEventListener('click', () => openDrawer({ id: '', issues: [], batchId: current, purpose: S.defaults.purpose, email: S.defaults.email, boardingAirport: S.defaults.boardingAirport }));
 $('settingsBtn').addEventListener('click', openSettings);
+$('folderBtn').addEventListener('click', () => openSaved());
 $('formsBtn').addEventListener('click', () => window.api.showForms());
 $('updateBtn').addEventListener('click', () => {
   if (S.update.status === 'ready') window.api.installUpdate();
@@ -962,7 +974,7 @@ function openSettings() {
     if (r.error) { toast(r.error, true); return; }
     if (r.folder) { $('d_saveFolder').value = r.folder; $('d_saveFolder').dataset.folder = r.folder; }
   };
-  $('showFolder').onclick = async () => { if (!await window.api.openFolder($('d_saveFolder').value)) toast('The folder could not be opened.', true); };
+  $('showFolder').onclick = () => openSaved($('d_saveFolder').value);
   $('addAddr').onclick = () => {
     const cur = readSettings();
     $('addrList').insertAdjacentHTML('beforeend', addressBlock({}, cur.addresses.length, cur.addresses.length === 0));

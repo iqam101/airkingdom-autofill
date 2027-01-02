@@ -485,8 +485,10 @@ ipcMain.handle('chooseFolder', async (_e, from) => {
   return { folder: r.filePaths[0] };
 });
 ipcMain.handle('openFolder', async (_e, shown) => {
-  const folder = [path.isAbsolute(String(shown || '')) ? shown : saveFolder(), defaultFolder()].find(canWrite);
-  return folder ? !(await shell.openPath(folder)) : false;
+  const wanted = path.isAbsolute(String(shown || '')) ? shown : saveFolder();
+  const folder = [wanted, defaultFolder()].find(canWrite);
+  if (!folder || await shell.openPath(folder)) return { error: 'The folder could not be opened.' };
+  return folder === wanted ? {} : { error: `${wanted} cannot be reached, so ${folder} was opened. Choose another folder in Settings.` };
 });
 
 ipcMain.handle('savePreset', (_e, name, values) => {

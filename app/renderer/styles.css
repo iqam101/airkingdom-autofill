@@ -163,3 +163,8 @@ dialog::backdrop { background: rgba(16,28,48,.4); }
 .folder button { flex: none; }
 
 td .saved button.link { color: var(--ok); text-align: left; cursor: pointer; }
+
+.folder-btn { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.folder-btn svg { flex: none; }
+.folder-btn span { max-width: 170px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.toolbar > button:not(.folder-btn) { flex: none; }
