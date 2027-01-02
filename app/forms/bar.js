@@ -17,9 +17,22 @@ function look(t) {
   return ['ok', `${s.ok} checked`];
 }
 
+// What happened to the files the site handed out after the form was submitted.
+function filesNote(a) {
+  const files = a.files || [];
+  const bad = files.find((f) => f.state === 'failed');
+  if (bad) return ['bad', esc(bad.error)];
+  if (files.some((f) => f.state === 'saving')) return ['wait', 'Saving the file from the site.'];
+  const unsure = files.find((f) => !f.sure);
+  if (unsure) return ['bad', `Saved, but the app could not tell whose file this is. Open it and rename it: ${esc(unsure.name)}`];
+  const moved = files.some((f) => f.moved) ? ' The folder from Settings could not be reached, so the Downloads folder was used.' : '';
+  return [moved ? 'bad' : '', `<b>${files.length === 1 ? 'Saved' : `${files.length} files saved`}</b>: ${files.map((f) => esc(f.name)).join(', ')}.${moved}`];
+}
+
 // What the operator should do on the form that is on screen.
 function guide(a) {
   if (!a) return ['', ''];
+  if (a.files && a.files.length) return filesNote(a);
   if (a.reviewed) return ['', `<b>${esc(a.passenger)}</b>: marked as done.`];
   if (!a.siteKey) return ['', 'A page opened from a form. Close it when you are finished.'];
   if (['opening', 'queued', 'filling'].includes(a.state)) return ['wait', `Filling <b>${esc(a.site)}</b> for <b>${esc(a.passenger)}</b>. Please wait, and do not type in the form yet.`];
@@ -52,11 +65,13 @@ function render() {
   const [cls, say] = left.length ? guide(a) : ['', 'All forms are done. You can close this window.'];
   $('guide').className = `guide ${cls}`;
   $('say').innerHTML = say;
+  $('say').title = $('say').textContent;
   const pos = forms.indexOf(a);
   $('step').textContent = pos >= 0 ? `Form ${pos + 1} of ${forms.length}` : `${forms.length} forms`;
   $('step').hidden = !forms.length;
   const others = left.filter((t) => t !== a).length;
   $('next').disabled = !a || a.reviewed;
+  $('folder').hidden = !a || !(a.files || []).some((f) => f.state === 'saved');
   $('next').textContent = others ? 'Next customer' : 'Finish';
   const el = document.querySelector('.tab.active');
   if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -75,6 +90,7 @@ $('tabs').addEventListener('auxclick', (e) => {
 $('back').addEventListener('click', () => window.bar.act('back'));
 $('reload').addEventListener('click', () => window.bar.act('reload'));
 $('refill').addEventListener('click', () => window.bar.act('refill'));
+$('folder').addEventListener('click', () => window.bar.act('folder'));
 $('next').addEventListener('click', () => window.bar.act('next'));
 
 window.bar.onState((s) => { S = s; render(); });

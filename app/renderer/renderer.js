@@ -905,6 +905,8 @@ function readSettings() {
   defaults.purpose = $('d_purpose').value;
   defaults.nameOrder = $('d_nameOrder').value;
   defaults.strict = $('d_strict').checked;
+  defaults.saveFolder = $('d_saveFolder').dataset.folder;
+  defaults.nameFilesBy = $('d_nameFilesBy').value;
   return { addresses, defaults };
 }
 
@@ -921,6 +923,13 @@ function openSettings() {
      <div class="group"><h3>Default purpose of visit</h3><div class="field"><label for="d_purpose">Used when a passenger has no purpose</label>${inputFor(field('purpose'), d.purpose, 'd_')}</div></div>
      <div class="group"><h3>Default boarding airport</h3><div class="field"><label for="d_boardingAirport">Airport the passengers fly from</label>${inputFor(field('boardingAirport'), d.boardingAirport, 'd_')}
        <span class="hint">Not used for a passenger whose boarding country is a different one.</span></div></div>
+     <div class="group"><h3>Saved forms</h3>
+       <div class="field"><label for="d_saveFolder">Folder for the finished forms</label>
+         <div class="folder"><input id="d_saveFolder" readonly data-folder="${esc(d.saveFolder || '')}" value="${esc(d.saveFolder || S.defaultFolder)}"><button id="pickFolder">Choose folder</button><button id="showFolder">Open</button></div>
+         <span class="hint">After you submit, the PDFs from both sites are saved here. On Air Suvidha, press its download button first. If the folder cannot be reached, ${esc(S.defaultFolder)} is used.</span></div>
+       <div class="field"><label for="d_nameFilesBy">Name each file by</label>
+         <select id="d_nameFilesBy">${[['both', 'Name and passport number'], ['name', 'Name only'], ['passport', 'Passport number only']].map(([v, l]) => `<option value="${v}" ${(d.nameFilesBy || 'both') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+         <span class="hint" id="nameEg"></span></div></div>
      <div class="group"><h3>Name order</h3><div class="field"><label for="d_nameOrder">When the sheet has Surname and Other Name columns, write the full name as</label>
        <select id="d_nameOrder"><option value="surnameFirst">Surname, then other names</option><option value="givenFirst" ${d.nameOrder === 'givenFirst' ? 'selected' : ''}>Other names, then surname</option></select>
        <span class="hint">Applies to sheets imported from now on.</span></div></div>
@@ -931,6 +940,18 @@ function openSettings() {
        <p class="muted">${plural(S.batches.length, 'list')} with ${plural(S.passengers.length, 'passenger')} are stored on this computer, encrypted with your Windows account. Clearing removes all of them. Saved addresses, presets and these settings are kept. The Excel files are not touched.</p>
        <button class="danger" id="clearAll" ${S.batches.length ? '' : 'disabled'}>Clear all lists and passengers</button></div>`,
     '<span class="spacer"></span><button id="setCancel">Cancel</button><button class="primary" id="setSave">Save</button>');
+  const example = () => {
+    const by = $('d_nameFilesBy').value;
+    $('nameEg').textContent = `Example: ${[by !== 'passport' && 'PERERA KAMAL', by !== 'name' && 'N1234567', 'e-Arrival Card'].filter(Boolean).join(' - ')}.pdf`;
+  };
+  example();
+  $('d_nameFilesBy').onchange = example;
+  $('pickFolder').onclick = async () => {
+    const r = await window.api.chooseFolder($('d_saveFolder').value);
+    if (r.error) { toast(r.error, true); return; }
+    if (r.folder) { $('d_saveFolder').value = r.folder; $('d_saveFolder').dataset.folder = r.folder; }
+  };
+  $('showFolder').onclick = async () => { if (!await window.api.openFolder($('d_saveFolder').value)) toast('The folder could not be opened.', true); };
   $('addAddr').onclick = () => {
     const cur = readSettings();
     $('addrList').insertAdjacentHTML('beforeend', addressBlock({}, cur.addresses.length, cur.addresses.length === 0));

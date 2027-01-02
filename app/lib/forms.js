@@ -2,6 +2,7 @@
 // opened together and filled one at a time. Nothing in here ever submits a form.
 const { app, BrowserWindow, WebContentsView, Menu, dialog, ipcMain, session, shell } = require('electron');
 const { EventEmitter } = require('events');
+const fs = require('fs');
 const path = require('path');
 
 const SITES = {
@@ -15,6 +16,11 @@ const FILL_TIMEOUT = 4 * 60 * 1000;
 // A page that has not shown its form by now is stuck. It is loaded once more, then reported.
 const OPEN_TIMEOUT = 150 * 1000;
 
+// The results page of Air Suvidha lists each person's name next to their registration number,
+// and its files are named after that number.
+const ROWS = `[...document.querySelectorAll('.ack-copax-table tbody tr')].map((r) => ({
+  name: (r.querySelector('.ack-copax-table-name') || {}).textContent || '', reg: (r.querySelector('.ack-copax-reg-no') || {}).textContent || '' }))`;
+
 function siteOfUrl(u) {
   try {
     const x = new URL(u);
@@ -26,7 +32,7 @@ function siteOfUrl(u) {
 }
 
 class Forms extends EventEmitter {
-  // opts: { pagePreload, barPreload, barHtml, icon }
+  // opts: { pagePreload, barPreload, barHtml, icon, saveFile, showFile }
   constructor(opts) {
     super();
     this.opts = opts;
@@ -54,11 +60,39 @@ class Forms extends EventEmitter {
     ses.setUserAgent(`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`);
     ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write' || perm === 'fullscreen'));
     ses.setPermissionCheckHandler((_wc, perm) => perm === 'clipboard-sanitized-write');
-    ses.on('will-download', (_e, item) => {
-      item.setSaveDialogOptions({ title: 'Save file', defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
-    });
+    ses.on('will-download', (_e, item, wc) => this.onDownload(item, wc));
     this.ses = ses;
     return ses;
+  }
+
+  // The card or acknowledgment a site hands out after the operator has submitted. It lands in
+  // a private folder first; saveFile then names it and moves it to the folder from Settings.
+  onDownload(item, wc) {
+    const t = this.tabs.find((x) => x.view.webContents === wc);
+    const original = item.getFilename() || 'file.pdf';
+    const dir = path.join(app.getPath('userData'), 'incoming');
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = path.join(dir, `${Date.now()}-${this.nextFile = (this.nextFile || 0) + 1}.part`);
+    item.setSavePath(tmp);
+    const site = (t && t.job && t.job.site) || siteOfUrl(wc && !wc.isDestroyed() ? wc.getURL() : '');
+    const people = t && t.job ? [t.job.passenger, ...(t.job.passenger.members || [])] : [];
+    // Read now: the page may be closed by the time the file is complete.
+    const rows = site === 'airsuvidha' && wc ? wc.executeJavaScript(ROWS).catch(() => []) : Promise.resolve([]);
+    const slow = new Promise((resolve) => { setTimeout(resolve, 3000, []); });
+    const entry = { name: original, state: 'saving' };
+    if (t) (t.files = t.files || []).push(entry);
+    this.push();
+    item.once('done', async (_ev, state) => {
+      try {
+        if (state !== 'completed') throw new Error(`${original} was not downloaded. Press the site's own download button again.`);
+        const r = await this.opts.saveFile({ tmp, original, site, people, rows: await Promise.race([rows, slow]) });
+        if (r.error) throw new Error(r.error);
+        Object.assign(entry, { state: 'saved', file: r.file, name: path.basename(r.file), sure: r.sure, moved: r.moved });
+      } catch (e) {
+        Object.assign(entry, { state: 'failed', error: e.message });
+      }
+      this.push();
+    });
   }
 
   // ---------- window ----------
@@ -138,6 +172,7 @@ class Forms extends EventEmitter {
         t.state = 'opening';
         t.error = '';
         t.summary = null;
+        t.files = [];
         t.retried = false;
         t.reloaded = false;
         t.view.webContents.loadURL(SITES[job.site].url).catch(() => {});
@@ -334,6 +369,7 @@ class Forms extends EventEmitter {
     else if (action === 'back') { if (t.view.webContents.navigationHistory.canGoBack()) t.view.webContents.navigationHistory.goBack(); }
     else if (action === 'refill') this.refill(t);
     else if (action === 'next') this.next(t);
+    else if (action === 'folder') { const f = (t.files || []).filter((x) => x.file).pop(); if (f) this.opts.showFile(f.file); }
   }
 
   // The operator has finished this form (captcha or OTP typed, submitted). Marks it done
@@ -393,6 +429,7 @@ class Forms extends EventEmitter {
           title: wc.getTitle() || wc.getURL(),
           state: t.state,
           error: t.error,
+          files: (t.files || []).map(({ name, state, error, sure, moved }) => ({ name, state, error, sure, moved })),
           loading: wc.isLoading(),
           canBack: wc.navigationHistory.canGoBack(),
           canRefill: !!t.job && t.state !== 'queued' && t.state !== 'filling',

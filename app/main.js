@@ -9,6 +9,7 @@ const { COUNTRIES } = require('./lib/countries');
 const { BOARDING_AIRPORTS, DEFAULT_BOARDING, boardingFits } = require('./lib/airports');
 const { readWorkbook, writeTemplate } = require('./lib/excel');
 const { Forms, MAX_OPEN } = require('./lib/forms');
+const { saveFile, canWrite, NAME_BY } = require('./lib/saver');
 const { groupPeople } = require('./renderer/groups');
 
 // Lets a test run keep its data away from the real customer file.
@@ -168,6 +169,7 @@ function view() {
     addresses: data.addresses,
     presets: presetsView(),
     defaults: data.defaults,
+    defaultFolder: defaultFolder(),
     forms: { open: forms ? forms.count : 0 },
     notices: data.notices,
     update,
@@ -231,6 +233,10 @@ function setJobStatus(p, site, msg) {
     p.status[site] = { state: msg.status, summary: msg.summary || prev.summary || null, error: msg.error || '', at: Date.now() };
   }
 }
+
+// ---------- saved files ----------
+const defaultFolder = () => path.join(app.getPath('downloads'), 'Airkingdom Forms');
+const saveFolder = () => data.defaults.saveFolder || defaultFolder();
 
 // ---------- updates ----------
 function setUpdate(patch) { update = { ...update, ...patch }; push(); }
@@ -449,8 +455,21 @@ ipcMain.handle('saveSettings', (_e, s) => {
   data.defaults.builtIn = 2;
   data.defaults.nameOrder = s.defaults.nameOrder === 'givenFirst' ? 'givenFirst' : 'surnameFirst';
   data.defaults.strict = !!s.defaults.strict;
+  data.defaults.saveFolder = path.isAbsolute(String(s.defaults.saveFolder || '')) ? path.normalize(s.defaults.saveFolder) : '';
+  data.defaults.nameFilesBy = NAME_BY.includes(s.defaults.nameFilesBy) ? s.defaults.nameFilesBy : 'both';
   changed();
   return true;
+});
+
+ipcMain.handle('chooseFolder', async (_e, from) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose where the finished forms are saved', defaultPath: from || saveFolder(), properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths.length) return {};
+  if (!canWrite(r.filePaths[0])) return { error: 'Windows does not let the app save in that folder. Choose another one.' };
+  return { folder: r.filePaths[0] };
+});
+ipcMain.handle('openFolder', async (_e, shown) => {
+  const folder = [path.isAbsolute(String(shown || '')) ? shown : saveFolder(), defaultFolder()].find(canWrite);
+  return folder ? !(await shell.openPath(folder)) : false;
 });
 
 ipcMain.handle('savePreset', (_e, name, values) => {
@@ -543,6 +562,8 @@ if (!app.requestSingleInstanceLock()) {
       barPreload: path.join(__dirname, 'forms', 'bar-preload.js'),
       barHtml: path.join(__dirname, 'forms', 'bar.html'),
       icon: path.join(__dirname, 'build', 'icon.png'),
+      saveFile: (f) => saveFile({ ...f, others: data.passengers, by: data.defaults.nameFilesBy, folders: [saveFolder(), defaultFolder()] }),
+      showFile: (file) => shell.showItemInFolder(file),
     });
     forms.on('job', onFormJob);
     forms.on('change', push);
